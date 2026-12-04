@@ -1,28 +1,97 @@
+import { Elements } from "./elements.js";
+
+function toFiniteNumber(value, fallback) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function normalizeElementName(element) {
+    if (!element) return Elements.PHYSICAL.name;
+    if (typeof element === "string") return element.trim() || Elements.PHYSICAL.name;
+    if (typeof element === "object" && typeof element.name === "string") {
+        return element.name.trim() || Elements.PHYSICAL.name;
+    }
+    return Elements.PHYSICAL.name;
+}
+
 export const CombatMath = {
     calculatePhysicalDamage(attacker, defender, power, variance = 0.1) {
-        const ratio = (attacker.strength || 1) / Math.max(1, defender.defense || 1);
-        const raw = power * Math.min(2.0, Math.max(0.25, ratio));
-        return Math.max(1, Math.floor(raw * (1 + (Math.random() * variance * 2 - variance))));
+        const safeStrength = Math.max(1, toFiniteNumber(attacker?.strength, 1));
+        const safeDefense = Math.max(1, toFiniteNumber(defender?.defense, 1));
+        const safePower = Math.max(0, toFiniteNumber(power, 0));
+        const safeVariance = Math.max(0, toFiniteNumber(variance, 0.1));
+
+        const ratio = safeStrength / safeDefense;
+        const raw = safePower * Math.min(2.0, Math.max(0.25, ratio));
+        const jitter = 1 + (Math.random() * safeVariance * 2 - safeVariance);
+        return Math.max(1, Math.floor(raw * jitter));
     },
+
     calculateMagicDamage(attacker, defender, power, variance = 0.1) {
-        const ratio = (attacker.magic || 1) / Math.max(1, defender.ward || 1);
-        const raw = power * Math.min(2.0, Math.max(0.25, ratio));
-        return Math.max(1, Math.floor(raw * (1 + (Math.random() * variance * 2 - variance))));
+        const safeMagic = Math.max(1, toFiniteNumber(attacker?.magic, 1));
+        const safeWard = Math.max(1, toFiniteNumber(defender?.ward, 1));
+        const safePower = Math.max(0, toFiniteNumber(power, 0));
+        const safeVariance = Math.max(0, toFiniteNumber(variance, 0.1));
+
+        const ratio = safeMagic / safeWard;
+        const raw = safePower * Math.min(2.0, Math.max(0.25, ratio));
+        const jitter = 1 + (Math.random() * safeVariance * 2 - safeVariance);
+        return Math.max(1, Math.floor(raw * jitter));
     },
+
     calculateDamage(attacker, defender, action) {
-        const power = action.power ?? action.basePower ?? 0;
-        return action.type === "Magic"
+        const power = toFiniteNumber(action?.power ?? action?.basePower, 0);
+        return action?.type === "Magic"
             ? this.calculateMagicDamage(attacker, defender, power)
             : this.calculatePhysicalDamage(attacker, defender, power);
     },
-    // Weakness / resist / immunity multiplier. Riders have no profile, so they return 1.
+
+    // Weakness / resist / immunity multiplier across Virus and MaskedRider/other unit shapes.
     elementMultiplier(target, element) {
-        return target.evaluateElementalEffect?.(element)?.multiplier ?? 1;
+        if (!target) return 1;
+
+        const elName = normalizeElementName(element);
+
+        if (typeof target.evaluateElementalEffect === "function") {
+            const evaluated = target.evaluateElementalEffect(elName);
+            if (evaluated && typeof evaluated.multiplier === "number") {
+                return Math.max(0, toFiniteNumber(evaluated.multiplier, 1));
+            }
+        }
+
+        // MaskedRider / generic unit fallback: check explicit resist/immune/weak arrays if present
+        if (Array.isArray(target.immunities) && target.immunities.includes(elName)) {
+            return 0;
+        }
+        if (Array.isArray(target.resistances) && target.resistances.includes(elName)) {
+            return 0.5;
+        }
+        if (Array.isArray(target.weaknesses) && target.weaknesses.includes(elName)) {
+            return 1.5;
+        }
+
+        // MaskedRider has `elements` / `allowedElements` / `baseElement` rather than a Virus profile
+        return 1;
     },
-    // Single place HP is reduced: clamps at 0 and flags defeat.
+
+    // Single place HP is reduced: guards inputs, clamps at 0, and flags defeat.
     applyDamage(target, amount) {
-        target.hp = Math.max(0, target.hp - amount);
-        if (target.hp === 0) target.isDefeated = true;
-        return amount;
+        if (!target) return 0;
+
+        const safeAmount = Math.max(0, toFiniteNumber(amount, 0));
+        const currentHp = Math.max(0, toFiniteNumber(target.hp, 0));
+        const nextHp = Math.max(0, currentHp - safeAmount);
+
+        target.hp = nextHp;
+        if (target.hp === 0) {
+            target.isDefeated = true;
+        }
+        return safeAmount;
     }
 };
