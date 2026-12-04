@@ -58,6 +58,7 @@
  */
 
 import { createNoise2D } from 'https://cdn.jsdelivr.net/npm/simplex-noise@4.0.1/+esm';
+import { createGameplaySession } from "./Gameplay.js";
 const noise2D = createNoise2D();
 
 const canvas = document.getElementById('mapCanvas');
@@ -128,12 +129,13 @@ export function generateMicroMap(width, height) {
         }
     }
     
-    grid = injectColumns(grid, width, height);
+    grid = carveGuaranteedPathways(injectColumns(grid, width, height), width, height);
     return grid;
 }
 
-export function drawMicroMapVisual(grid) {
-    const tileSize = canvas.width / grid.length;
+export function drawMicroMapVisual(grid, playerPosition = null) {
+    const tileWidth = canvas.width / grid.length;
+    const tileHeight = canvas.height / grid[0].length;
     const colors = { 
         floor: "#d3d3d3", 
         mud: "#8b5a2b", 
@@ -147,11 +149,66 @@ export function drawMicroMapVisual(grid) {
         for (let y = 0; y < grid[x].length; y++) {
             let tile = grid[x][y];
             ctx.fillStyle = colors[tile.type] || "#000000";
-            ctx.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+            ctx.fillRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
             ctx.strokeStyle = "#222";
-            ctx.strokeRect(x * tileSize, y * tileSize, tileSize, tileSize);
+            ctx.strokeRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
         }
     }
+
+    if (playerPosition) {
+        const radius = Math.max(4, Math.min(tileWidth, tileHeight) * 0.3);
+        ctx.fillStyle = "#00a8e8";
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(playerPosition.x, playerPosition.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
+export function connectMicroMapToGameplay(controller, grid, { tileWidth = canvas.width / grid.length, tileHeight = canvas.height / grid[0].length, collisionRadius = Math.min(tileWidth, tileHeight) * 0.2 } = {}) {
+    if (!controller || !Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
+        throw new TypeError("A gameplay controller and non-empty micro map are required.");
+    }
+
+    const width = grid.length * tileWidth;
+    const height = grid[0].length * tileHeight;
+    controller.bounds = { width, height };
+    controller.canMove = ({ x, y }) => {
+        const minX = Math.floor((x - collisionRadius) / tileWidth);
+        const maxX = Math.floor((x + collisionRadius) / tileWidth);
+        const minY = Math.floor((y - collisionRadius) / tileHeight);
+        const maxY = Math.floor((y + collisionRadius) / tileHeight);
+
+        for (let tileX = minX; tileX <= maxX; tileX++) {
+            for (let tileY = minY; tileY <= maxY; tileY++) {
+                const tile = grid[tileX]?.[tileY];
+                if (!tile || tile.isIndestructible || ["scrap", "column", "natural_wall"].includes(tile.type)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    const previousOnMove = controller.onMove;
+    controller.onMove = (position, player) => {
+        drawMicroMapVisual(grid, position);
+        previousOnMove(position, player);
+    };
+    drawMicroMapVisual(grid, controller.position);
+    return controller;
+}
+
+export function createMicroMapGameplaySession(riderKeys, grid, { tileWidth = canvas.width / grid.length, tileHeight = canvas.height / grid[0].length, collisionRadius, controllerOptions = {} } = {}) {
+    const startPosition = controllerOptions.startPosition || {
+        x: (grid.length * tileWidth) / 2,
+        y: (grid[0].length * tileHeight) / 2
+    };
+    const session = createGameplaySession(riderKeys, { ...controllerOptions, startPosition });
+    connectMicroMapToGameplay(session.controller, grid, { tileWidth, tileHeight, collisionRadius });
+    return session;
 }
 
 export function generateValidatedMacroMap(groupLevel = 1) {
@@ -353,6 +410,20 @@ function isMapFullyAccessible(startNode, allNodes) {
         }
     }
     return visited.size === allNodes.size;
+}
+
+function carveGuaranteedPathways(grid, width, height) {
+    const centerX = Math.floor(width / 2);
+    const centerY = Math.floor(height / 2);
+
+    for (let x = 0; x < width; x++) {
+        grid[x][centerY] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+    for (let y = 0; y < height; y++) {
+        grid[centerX][y] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+
+    return grid;
 }
 
 function injectColumns(grid, width, height, rarityChance = 0.12) {
