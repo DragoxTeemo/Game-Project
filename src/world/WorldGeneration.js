@@ -155,15 +155,22 @@ export function drawMicroMapVisual(grid, playerPosition = null) {
         }
     }
 
-    if (playerPosition) {
+    const players = Array.isArray(playerPosition)
+        ? playerPosition
+        : playerPosition ? [{ position: playerPosition, isActive: true }] : [];
+    if (players.length > 0) {
         const radius = Math.max(4, Math.min(tileWidth, tileHeight) * 0.3);
-        ctx.fillStyle = "#00a8e8";
-        ctx.strokeStyle = "#fff";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(playerPosition.x, playerPosition.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        const colors = ["#00a8e8", "#e63946", "#2a9d8f", "#f4a261", "#9b5de5", "#f1c40f"];
+        players.forEach((player, index) => {
+            const position = player.position || player;
+            ctx.fillStyle = colors[index % colors.length];
+            ctx.strokeStyle = player.isActive ? "#fff" : "#222";
+            ctx.lineWidth = player.isActive ? 3 : 1;
+            ctx.beginPath();
+            ctx.arc(position.x, position.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        });
     }
 }
 
@@ -194,7 +201,11 @@ export function connectMicroMapToGameplay(controller, grid, { tileWidth = canvas
 
     const previousOnMove = controller.onMove;
     controller.onMove = (position, player) => {
-        drawMicroMapVisual(grid, position);
+        const party = controller.director?.party;
+        const positions = party?.length
+            ? party.map(member => ({ position: member.position, isActive: member === player }))
+            : position;
+        drawMicroMapVisual(grid, positions);
         previousOnMove(position, player);
     };
     drawMicroMapVisual(grid, controller.position);
@@ -207,7 +218,27 @@ export function createMicroMapGameplaySession(riderKeys, grid, { tileWidth = can
         y: (grid[0].length * tileHeight) / 2
     };
     const session = createGameplaySession(riderKeys, { ...controllerOptions, startPosition });
+    const formationOffsets = [
+        { x: 0, y: 0 },
+        { x: -1, y: 0 },
+        { x: 1, y: 0 },
+        { x: -2, y: 0 },
+        { x: 2, y: 0 },
+        { x: 0, y: -1 }
+    ];
+    session.director.party.forEach((member, index) => {
+        const offset = formationOffsets[index] || { x: 0, y: 0 };
+        member.position = {
+            x: startPosition.x + offset.x * tileWidth,
+            y: startPosition.y + offset.y * tileHeight
+        };
+    });
+    session.controller.position = { ...session.controller.player.position };
     connectMicroMapToGameplay(session.controller, grid, { tileWidth, tileHeight, collisionRadius });
+    drawMicroMapVisual(grid, session.director.party.map((member, index) => ({
+        position: member.position,
+        isActive: index === 0
+    })));
     return session;
 }
 
@@ -465,6 +496,7 @@ function injectColumns(grid, width, height, rarityChance = 0.12) {
 }
 // UI Event binding
 let activeGameplaySession = null;
+let activeCharacterSwitchHandler = null;
 
 macroBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Macro Map...";
@@ -476,10 +508,35 @@ macroBtn.addEventListener('click', () => {
 microBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Micro Map...";
     let microGrid = generateMicroMap(15, 15);
+    if (activeCharacterSwitchHandler) {
+        window.removeEventListener("keydown", activeCharacterSwitchHandler);
+        activeCharacterSwitchHandler = null;
+    }
     activeGameplaySession?.controller.detach();
-    activeGameplaySession = createMicroMapGameplaySession(["ECHO"], microGrid);
-    activeGameplaySession.controller.attach();
-    statusText.textContent = "Micro Map Generated (15x15) - Move with WASD or arrow keys";
+    activeGameplaySession = createMicroMapGameplaySession(
+        ["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"],
+        microGrid
+    );
+    const { controller, director } = activeGameplaySession;
+    controller.attach();
+    activeCharacterSwitchHandler = event => {
+        const characterIndex = Number(event.key) - 1;
+        const character = director.party[characterIndex];
+        if (!character) {
+            return;
+        }
+
+        controller.movementInput.clear();
+        controller.player = character;
+        controller.position = { ...character.position };
+        drawMicroMapVisual(microGrid, director.party.map(member => ({
+            position: member.position,
+            isActive: member === character
+        })));
+        statusText.textContent = `${character.codename} active - 1-6 select | WASD move | E interact`;
+    };
+    window.addEventListener("keydown", activeCharacterSwitchHandler);
+    statusText.textContent = "Six riders ready - 1-6 select | WASD move | E interact";
 });
 
 // Initial micro render on script load
