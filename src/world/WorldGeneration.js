@@ -464,6 +464,8 @@ function injectColumns(grid, width, height, rarityChance = 0.12) {
     return grid;
 }
 // UI Event binding
+let activeGameplaySession = null;
+
 macroBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Macro Map...";
     let macroData = generateValidatedMacroMap(Math.floor(Math.random() * 10) + 1);
@@ -474,8 +476,10 @@ macroBtn.addEventListener('click', () => {
 microBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Micro Map...";
     let microGrid = generateMicroMap(15, 15);
-    drawMicroMapVisual(microGrid);
-    statusText.textContent = "Micro Map Generated (15x15)";
+    activeGameplaySession?.controller.detach();
+    activeGameplaySession = createMicroMapGameplaySession(["ECHO"], microGrid);
+    activeGameplaySession.controller.attach();
+    statusText.textContent = "Micro Map Generated (15x15) - Move with WASD or arrow keys";
 });
 
 // Initial micro render on script load
