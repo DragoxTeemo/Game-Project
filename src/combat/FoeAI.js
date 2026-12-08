@@ -1,26 +1,45 @@
 import { FoeArchetypes } from "../data/foeConfig.js";
 import { sightState, chebyshev } from "./tactics.js";
-import { getReachableTiles, findPath, unitMovePoints, tileCost } from "./pathfinding.js";
-import { isAlive } from "./unitState.js";
+import { getReachableTiles, findPath, unitMovePoints, tileCost } from "./Pathfinding.js";
+import { isAlive } from "../data/UnitState.js";
+
+function computePathCost(path, grid, actor) {
+    if (!Array.isArray(path) || path.length <= 1) return Infinity;
+    let total = 0;
+    for (let i = 1; i < path.length - 1; i++) {
+        const step = path[i];
+        const tile = grid?.[step.x]?.[step.y];
+        if (!tile) return Infinity;
+        const c = tileCost(tile, actor);
+        if (!Number.isFinite(c) || c < 0) return Infinity;
+        total += c;
+    }
+    return total;
+}
 
 export class FoeAIController {
-    static takeTurn(actor, ctx) {
-        const { grid, party, allies = [], availableActions = [], manaPool = null } = ctx;
+    static takeTurn(actor, ctx = {}) {
+        const { grid, party = [], allies = [], availableActions = [], manaPool = null } = ctx;
         const none = { moveTo: null, action: null, target: null, aimState: null };
-        const targets = party.filter(isAlive);
-        if (!grid || !targets.length) return none;
+        const targets = Array.isArray(party) ? party.filter(isAlive) : [];
+        if (!grid || !targets.length || !actor) return none;
 
-        const actions = availableActions
-            .map(a => a.action ?? a)
-            .filter(a => !manaPool || manaPool.canAfford(a.magicCost ?? 0));
-        if (!actions.length) return { ...none, moveTo: null };
-        const maxRange = Math.max(...actions.map(a => a.range ?? 1));
+        const units = [...(Array.isArray(party) ? party : []), ...(Array.isArray(allies) ? allies : [])].filter(isAlive);
+        const budget = Math.max(0, Number(unitMovePoints(actor)) || 0);
 
-        const units = [...party, ...allies].filter(isAlive);
-        const budget = unitMovePoints(actor);
+        const rawActions = Array.isArray(availableActions) ? availableActions : [];
+        const actions = rawActions
+            .map(a => (a && typeof a === "object" && a.action ? a.action : a))
+            .filter(a => a && (!manaPool || manaPool.canAfford(a.magicCost ?? 0)));
+
+        if (!actions.length) {
+            return { ...none, moveTo: this.advance(actor, targets, units, grid, budget) };
+        }
+
+        const maxRange = Math.max(0, ...actions.map(a => Number(a.range ?? 1) || 1));
         const reachable = getReachableTiles(grid, actor, budget, units, actor);
 
-        // Score each (action, target) once so the random variance doesn't jitter the tile choice.
+        // Score each (action, target) deterministically before evaluating reachable tiles.
         const base = actions.map(a => targets.map(t => this.evaluateActionScore(actor, a, t)));
 
         let best = null;
@@ -31,54 +50,102 @@ export class FoeAIController {
                 const sight = sightState(tile, targets[ti], grid); // one trace, shared by all actions
                 if (sight === "red") continue;
                 for (let ai = 0; ai < actions.length; ai++) {
-                    if (dist > (actions[ai].range ?? 1)) continue;
-                    const score = base[ai][ti] - tile.cost * 0.5 - (sight === "yellow" ? 10 : 0);
-                    if (!best || score > best.score) best = { score, tile, action: actions[ai], target: targets[ti], aim: sight };
+                    const actionRange = Number(actions[ai].range ?? 1) || 1;
+                    if (dist > actionRange) continue;
+                    const tileMoveCost = Number(tile.cost ?? 0) || 0;
+                    const score = base[ai][ti] - tileMoveCost * 0.5 - (sight === "yellow" ? 10 : 0);
+                    if (!best || score > best.score) {
+                        best = {
+                            score,
+                            tile,
+                            action: actions[ai],
+                            target: targets[ti],
+                            aim: sight
+                        };
+                    }
                 }
             }
         }
 
         if (best) {
             const stay = best.tile.x === actor.x && best.tile.y === actor.y;
-            return { moveTo: stay ? null : { x: best.tile.x, y: best.tile.y }, action: best.action, target: best.target, aimState: best.aim };
+            return {
+                moveTo: stay ? null : { x: best.tile.x, y: best.tile.y },
+                action: best.action,
+                target: best.target,
+                aimState: best.aim
+            };
         }
+
         return { ...none, moveTo: this.advance(actor, targets, units, grid, budget) };
     }
 
-    // No shot this turn: walk the shortest path toward the nearest hero, stopping on the last affordable free tile.
+    // Walk toward the nearest target by movement cost, picking the furthest affordable free tile within budget.
     static advance(actor, targets, units, grid, budget) {
-        let path = null;
+        if (!grid || !Array.isArray(targets) || !targets.length || budget <= 0) return null;
+
+        let bestPath = null;
+        let bestPathCost = Infinity;
+
         for (const t of targets) {
             const p = findPath(grid, actor, t, units, actor);
-            if (p.length > 1 && (!path || p.length < path.length)) path = p;
+            if (!Array.isArray(p) || p.length <= 1) continue;
+            const cost = computePathCost(p, grid, actor);
+            if (cost < bestPathCost || (cost === bestPathCost && bestPath && p.length < bestPath.length)) {
+                bestPath = p;
+                bestPathCost = cost;
+            }
         }
-        if (!path) return null;
-        let spent = 0, dest = null;
-        for (let i = 1; i < path.length - 1; i++) { // last node is the hero's tile
-            const cost = tileCost(grid[path[i].x][path[i].y], actor);
-            if (spent + cost > budget) break;
-            spent += cost;
-            dest = path[i];
+
+        if (!bestPath) return null;
+
+        let spent = 0;
+        let dest = null;
+
+        // Evaluate candidate tiles along bestPath (excluding start index 0 and target tile at path.length - 1)
+        // without breaking early on a single expensive tile so cheaper affordable tiles remain reachable.
+        for (let i = 1; i < bestPath.length - 1; i++) {
+            const step = bestPath[i];
+            const tile = grid?.[step.x]?.[step.y];
+            if (!tile) continue;
+
+            const cost = tileCost(tile, actor);
+            if (!Number.isFinite(cost) || cost < 0) continue;
+
+            const occupied = units.some(u => u !== actor && u.x === step.x && u.y === step.y);
+            if (occupied) continue;
+
+            if (spent + cost <= budget) {
+                spent += cost;
+                dest = { x: step.x, y: step.y };
+            }
         }
-        return dest ? { x: dest.x, y: dest.y } : null;
+
+        return dest;
     }
 
     static evaluateActionScore(actor, action, target) {
-        let score = action.power ?? action.basePower ?? 0;
+        let score = Number(action?.power ?? action?.basePower ?? 0) || 0;
 
-        const maxHp = target.maxHp ?? target.maxHP ?? 1;
-        if (target.hp / maxHp < 0.3) score += 30; // finish low-HP heroes
+        const rawMaxHp = Number(target?.maxHp ?? target?.maxHP);
+        const maxHp = Number.isFinite(rawMaxHp) && rawMaxHp > 0 ? rawMaxHp : 1;
+        const hp = Number(target?.hp) || 0;
+        if (hp / maxHp < 0.3) score += 30; // finish low-HP heroes
 
-        const el = action.element;
-        if (el) {
-            if (target.weaknesses?.includes(el)) score += 20;
-            if (target.resistances?.includes(el)) score -= 10;
-            if (target.immunities?.includes(el)) score -= 50;
+        const el = action?.element;
+        if (el && target) {
+            if (Array.isArray(target.weaknesses) && target.weaknesses.includes(el)) score += 20;
+            if (Array.isArray(target.resistances) && target.resistances.includes(el)) score -= 10;
+            if (Array.isArray(target.immunities) && target.immunities.includes(el)) score -= 50;
         }
 
-        if (actor.archetype === FoeArchetypes.AIRBORNE && (action.range ?? 1) > 1) score += 20;
-        if (actor.archetype === FoeArchetypes.CYTOPATH && action.type === "Magic") score += 20;
+        if (actor?.archetype === FoeArchetypes.AIRBORNE && (Number(action?.range ?? 1) || 1) > 1) {
+            score += 20;
+        }
+        if (actor?.archetype === FoeArchetypes.CYTOPATH && action?.type === "Magic") {
+            score += 20;
+        }
 
-        return score + Math.floor(Math.random() * 10) - 5;
+        return score;
     }
 }

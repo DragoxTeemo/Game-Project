@@ -1,25 +1,97 @@
 import { DialogueSystem } from "./dialogue/dialogue.js";
-import { generateValidatedMacroMap, drawMacroMapVisual, generateMicroMap, drawMicroMapVisual } from "./world/WorldGeneration.js";
+import {
+    generateValidatedMacroMap,
+    drawMacroMapVisual,
+    generateMicroMap,
+    drawMicroMapVisual
+} from "./world/WorldGeneration.js";
 
-const canvas = document.getElementById("mapCanvas");
-const ctx = canvas.getContext("2d");
-const statusText = document.getElementById("statusText");
+let currentLevel = 1;
 
-DialogueSystem.init();
-
-function showMacro(level) {
-    const macro = generateValidatedMacroMap(level);
-    drawMacroMapVisual(macro, canvas, ctx);
-    if (level === 40) DialogueSystem.showAliceQuote("level_40"); else DialogueSystem.hide();
-    statusText.textContent = `Macro map (Level ${level} | Rooms: ${macro.allNodes.size} | Valid: ${macro.success})`;
+function getElements() {
+    if (typeof document === "undefined") {
+        return { canvas: null, ctx: null, statusText: null, macroBtn: null, microBtn: null };
+    }
+    const canvas = document.getElementById("mapCanvas");
+    const ctx = canvas && typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+    const statusText = document.getElementById("statusText");
+    const macroBtn = document.getElementById("macroBtn");
+    const microBtn = document.getElementById("microBtn");
+    return { canvas, ctx, statusText, macroBtn, microBtn };
 }
 
-function showMicro() {
-    drawMicroMapVisual(generateMicroMap(15, 15), canvas, ctx);
-    statusText.textContent = "Micro map (15x15)";
+function resolveNextLevel(requestedLevel) {
+    if (typeof requestedLevel === "number" && Number.isFinite(requestedLevel)) {
+        return Math.max(1, Math.min(99, Math.floor(requestedLevel)));
+    }
+    const next = currentLevel >= 99 ? 1 : currentLevel + 1;
+    return next;
 }
 
-document.getElementById("macroBtn").addEventListener("click", () => showMacro(40)); // 40 triggers Alice's quote
-document.getElementById("microBtn").addEventListener("click", showMicro);
+export function showMacro(levelOrNext) {
+    const { canvas, ctx, statusText } = getElements();
+    const targetLevel = resolveNextLevel(levelOrNext);
+    currentLevel = targetLevel;
 
-showMacro(1); // initial render
+    const macro = generateValidatedMacroMap(targetLevel);
+    if (canvas && ctx) {
+        drawMacroMapVisual(macro, canvas, ctx);
+    }
+
+    if (DialogueSystem && typeof DialogueSystem.showAliceQuote === "function") {
+        if (targetLevel >= 40) {
+            DialogueSystem.showAliceQuote("level_40");
+        } else if (typeof DialogueSystem.hide === "function") {
+            DialogueSystem.hide();
+        }
+    }
+
+    if (statusText) {
+        const roomCount = macro?.allNodes?.size ?? 0;
+        const isValid = Boolean(macro?.success);
+        statusText.textContent = `Macro map (Level ${targetLevel} | Rooms: ${roomCount} | Valid: ${isValid})`;
+    }
+
+    return macro;
+}
+
+export function showMicro(width = 15, height = 15) {
+    const { canvas, ctx, statusText } = getElements();
+    const safeW = Math.max(4, Math.floor(Number(width) || 15));
+    const safeH = Math.max(4, Math.floor(Number(height) || 15));
+    const grid = generateMicroMap(safeW, safeH);
+
+    if (canvas && ctx) {
+        drawMicroMapVisual(grid, canvas, ctx);
+    }
+
+    if (statusText) {
+        statusText.textContent = `Micro map (${safeW}x${safeH})`;
+    }
+
+    return grid;
+}
+
+export function initApp() {
+    if (DialogueSystem && typeof DialogueSystem.init === "function") {
+        DialogueSystem.init();
+    }
+
+    const { macroBtn, microBtn } = getElements();
+
+    if (macroBtn) {
+        macroBtn.addEventListener("click", () => {
+            showMacro();
+        });
+    }
+
+    if (microBtn) {
+        microBtn.addEventListener("click", () => {
+            showMicro(15, 15);
+        });
+    }
+
+    showMacro(1);
+}
+
+initApp();

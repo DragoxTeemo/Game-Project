@@ -1,104 +1,3 @@
-/**
- * ---------------------------------------------------------------------------
- * GAME NARRATIVE & SCRIPT ARCHITECTURE
- * ---------------------------------------------------------------------------
- * 
- * [CONTEXT]
- * Can be integrated into either the campfire dialogue system or the visual 
- * novel opening act. The VN introduction establishes the world-building tone 
- * starting with the hook line: "High school is over... What should I do?"
- * 
- * [OPENING CHOICE NODES (Visual Novel Intro)]
- * Player is presented with the following hub options:
- * - Visit Ethan
- * - Visit Rebecca
- * - Visit Kira
- * - Visit JJ
- * - (Call Alice)
- * - Go to Digital World Today
- * 
- * ---------------------------------------------------------------------------
- * CAMPFIRE CHARACTER MOMENTS (Optional/Conditional Flag)
- * ---------------------------------------------------------------------------
- * 
- * [SCENE: Rebecca & Alice Crafting Bullets]
- * Alice: "Say, is this legal to do back in Georgia?"
- * Rebecca:   "Oy gevalt, I'm 16, my grandma would kill me if she sees me 
- *           anywhere near a gun."
- * Alice: "Wait but you fight monsters, why are you afraid of your grandma?"
- * Rebecca: "It's not she's scary, I just don't like seeing her...disappointed."
- * 
- * [SCENE: Kira & JJ Sibling Conversation]
- * Kira:    Asks JJ what it's like to have siblings.
- * JJ:      Explains he has 2 older brothers, 1 older sister, and a younger sister.
- * Kira:    *Shakes her head, unable to imagine living with that much chaos.*
- * 
- * [SCENE: Ethan & Alice Heart-to-Heart]
- * Ethan:   "So... you're Alice?"
- * Alice:   "It's so confusing. The real Alice died 7 years ago when she was 7. 
- *           I'm a reconstruction of her, but I don't have all her memories."
- * Ethan:   "Well, don't let your 'dad' tell you what you are. You are yourself 
- *           and Star."
- * Alice:   "Yeah, I am." [Trigger: Alice sprite smiles]
- * 
- * ---------------------------------------------------------------------------
- * DIGITAL WORLD TRANSITION & DIALOGUE SUB-SYSTEM
- * ---------------------------------------------------------------------------
- * 
- * [TONE NOTE]
- * There is no strict "evil/rude" route; hostile choices are interpreted 
- * by the cast as dry sarcasm rather than genuine malice.
- * 
- * [PROMPT: Ethan Departure]
- * Ethan: "Ready for the Digital World?"
- * 
- * Option A: "Hell yeah!" 
- *   -> Ethan Response: "Let's go!"
- * Option B: "What do you think?" 
- *   -> Ethan Response: "Man, you're pumped!"
- * 
- * [WORLD-BUILDING VIGNETTES (Character Check-ins)]
- * 
- * Cody -> Rebecca:
- *   Cody: "What's up with you?"
- *   Rebecca: "My brother is still in recovery after being turned into a Virus. 
- *             I hope he's fine. Never mind that, I think I need to clear my 
- *             head by shooting the Viruses."
- * 
- * Cody -> Kira:
- *   Cody: "You holding up?"
- *   Kira: "Well, I have Office Aid in the morning, then drive to SU 
- *          (Swiftview Uni) for my quiz... and I have violin practice. 
- *          So yes, I'm holding up."
- * 
- * JJ (Age 10) -> Cody:
- *   JJ: "Cody! Let's get ready to go!"
- *   Cody: "Don't slow down when we're fighting."
- * 
- * Ethan -> Cody:
- *   Ethan: "I need to capture some photographs..."
- *   Cody: "What's happening?"
- *   Ethan: "The newspaper club needs me to capture photos of us or 
- *           monsters again..."
- * 
- * 
- * JJ -> Rebecca and Kira:
- *  JJ: "Woah is that sushi?"
- *  Kira: "This is Gimbap, sushi is fish, my gimbap has beef."
- *  Rebecca: "It's sooo good, I remember trying it for the first time, it was addicting!"
- *  Kira: "Not as addicting as your Bubbe's latkes. I typically use pork, but I wanted to make some for Rebecca to eat."
- *  
- * Kira -> Cody (Rebecca Joins):
- *  "Cody you want to learn the recipie to make gimbap? It's not too hard."
- *  "Dude, if you can replicate my Bubbe's latkes, that would be awesome."
- *  <print text: [Cody has unlocked the recipe to make Gimbap] 
- *              [Cody has unlocked the recipie to make Latkes]
- * TODO: Add text notification -> [Cody has unlocked recipe to make x]
- * TODO: Continuing after defeat: e.g. "I won't mess up this time."
- * TODO: Preparing to enter the dungeon entry for the first time: "Let us begin", "Let's do this!"
- * 
- * ---------------------------------------------------------------------------
- */
 // Colors follow each Rider's element (Ace = Ice, BlazE = Lightning, etc.)
 // Sprites for character art
 export const Characters = {
@@ -119,7 +18,7 @@ export const Backgrounds = {
 
 // Hub options disappear once visited; this checks whether all five are done
 const visitedEveryone = (f) =>
-    f.visited_ethan && f.visited_rebecca && f.visited_kira && f.visited_jj && f.visited_alice;
+    Boolean(f.visited_ethan && f.visited_rebecca && f.visited_kira && f.visited_jj && f.visited_alice);
 
 export const Scenes = {
     /* ===================================================================== */
@@ -157,7 +56,7 @@ export const Scenes = {
     /* ===================================================================== */
     visit_ethan: [
         { bg: "school_gate" },
-        { show: "Ethan"},
+        { show: "Ethan" },
         { speaker: "Ethan", text: "Cody! Perfect timing. Which one of these is less blurry?" },
         { text: "Every photo is a smear of claws and static. One of them might be a Virus. One of them might be a thumb." },
         {
@@ -187,7 +86,7 @@ export const Scenes = {
     visit_rebecca: [
         { bg: "school_gate" },
         { text: "Rebecca is sitting on the front steps, staring at her phone." },
-        { show: "Rebecca"},
+        { show: "Rebecca" },
         { speaker: "Cody", text: "Hey. You good?" },
         { speaker: "Rebecca", text: "Hm? Oh, hey Cody. Yeah. Just texting my mom." },
         { speaker: "Rebecca", text: "The doctors say my brother's stable." },
@@ -246,7 +145,7 @@ export const Scenes = {
     ],
 
     visit_jj: [
-        // { bg: "school_gate" },
+        { bg: "school_gate" },
         { show: "JJ" },
         { speaker: "JJ", text: "CODY! Help! My sister took the TV and my brothers are being SO annoying." },
         { speaker: "Cody", text: "Which sister?" },
@@ -288,7 +187,7 @@ export const Scenes = {
                 {
                     text: "Find anything good?",
                     then: [
-                        { speaker: "Alice", text: "No nothing helpful at all." },
+                        { speaker: "Alice", text: "No, nothing helpful at all." },
                     ],
                 },
                 {
@@ -329,125 +228,360 @@ export const Scenes = {
         { set: { intro_complete: true } },
         { end: "digital_world" },
     ],
-
 };
 
 export const RescueDialogue = {
     Echo: {
         defeated: [
-
+            "Stay back... I can still stand.",
         ],
         benchedSaving: [
-
-        ]
+            "I've got your back!",
+        ],
+        specificSaving: {
+            Star: "I got you! Please don't leave me!",
+        },
     },
     Ace: {
         defeated: [
-
+            "Guard slipped... hold the line.",
         ],
         benchedSaving: [
-            
-        ]
+            "Hold position, I'm stepping in!",
+        ],
     },
     BlazE: {
         defeated: [
-            "I didn't see them...?"
+            "I didn't see them...?",
         ],
         benchedSaving: [
-            "Get down!"
+            "Get down!",
         ],
         specificSaving: {
-            Rose: "KIRA!!!!"
-        }  
+            Rose: "KIRA!!!!",
+        },
     },
     Rose: {
         defeated: [
             "I'm sorry...",
             "They were too strong for me...",
-            "They outmaneuvered me?"
+            "They outmaneuvered me?",
         ],
         benchedSaving: [
             "I got you!",
             "Hold Tight!",
-
         ],
         specificSaving: {
-            BlazE: "REBECCA!!!"
-        }
+            BlazE: "REBECCA!!!",
+        },
     },
     Strike: {
         defeated: [
-            "FUCK!!!"
+            "FUCK!!!",
         ],
         benchedSaving: [
-            
-        ]
+            "Watch your blind spot!",
+        ],
     },
     Star: {
         defeated: [
             "We took too many heavy hits",
-            "I- I'm scared"
+            "I- I'm scared",
         ],
         benchedSaving: [
-            
+            "Stay with me—I'm right here!",
         ],
         specificSaving: {
-            Echo: "I got you! Please don't leave me!"
-        }
+            Echo: "I got you! Please don't leave me!",
+        },
     },
+};
+
+export const RetryDialogue = [
+    "I won't mess up this time.",
+    "Let's adjust and try again.",
+];
+
+export const DungeonEntryDialogue = [
+    "Let us begin",
+    "Let's do this!",
+];
+
+function evaluateCondition(cond, flags = {}) {
+    if (typeof cond === "function") {
+        return Boolean(cond(flags));
+    }
+    if (typeof cond === "string") {
+        const trimmed = cond.trim();
+        if (trimmed.startsWith("!")) {
+            return !flags[trimmed.slice(1).trim()];
+        }
+        return Boolean(flags[trimmed]);
+    }
+    return Boolean(cond);
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+export class SceneRunner {
+    constructor(scenes = Scenes, initialFlags = {}) {
+        this.scenes = scenes && typeof scenes === "object" ? scenes : {};
+        this.flags = { ...initialFlags };
+        this.activeCharacters = new Map();
+        this.currentBackground = null;
+        this.unlockedRecipes = new Set();
+    }
+
+    unlockRecipe(recipeName) {
+        if (typeof recipeName !== "string" || !recipeName.trim()) {
+            return null;
+        }
+        const cleanName = recipeName.trim();
+        this.unlockedRecipes.add(cleanName);
+        return `[Cody has unlocked recipe to make ${cleanName}]`;
+    }
+
+    /**
+     * Steps through a scene and collects emitted lines, choices, state updates,
+     * and transitions. Supports an optional interactive `chooseFn(prompt, options)` callback.
+     */
+    async runScene(startSceneId, chooseFn = null) {
+        const log = [];
+        let sceneId = startSceneId;
+        const visitedSteps = new Set();
+
+        while (sceneId && Array.isArray(this.scenes[sceneId])) {
+            const steps = this.scenes[sceneId];
+            let nextSceneId = null;
+            let ended = null;
+
+            for (let i = 0; i < steps.length; i++) {
+                const stepKey = `${sceneId}:${i}`;
+                if (visitedSteps.has(stepKey)) {
+                    ended = ended ?? "loop_guard";
+                    break;
+                }
+                visitedSteps.add(stepKey);
+
+                const step = steps[i];
+                if (!step || typeof step !== "object") continue;
+
+                if (Object.prototype.hasOwnProperty.call(step, "if")) {
+                    if (!evaluateCondition(step.if, this.flags)) continue;
+                }
+
+                if (step.bg) {
+                    this.currentBackground = step.bg;
+                    log.push({ type: "bg", bg: step.bg, meta: Backgrounds[step.bg] ?? null });
+                }
+
+                if (step.show) {
+                    this.activeCharacters.set(step.show, { pos: step.pos ?? "center", expr: step.expr ?? "neutral" });
+                    log.push({ type: "show", character: step.show, pos: step.pos ?? "center" });
+                }
+
+                if (step.hide) {
+                    this.activeCharacters.delete(step.hide);
+                    log.push({ type: "hide", character: step.hide });
+                }
+
+                if (step.set && typeof step.set === "object") {
+                    Object.assign(this.flags, step.set);
+                    log.push({ type: "set", flags: { ...step.set } });
+                }
+
+                if (typeof step.text === "string" && !step.prompt) {
+                    log.push({
+                        type: "line",
+                        speaker: step.speaker ?? null,
+                        expr: step.expr ?? null,
+                        text: step.text,
+                    });
+                }
+
+                if (Array.isArray(step.choice) && step.choice.length > 0) {
+                    const availableChoices = step.choice.filter(opt =>
+                        !opt || !Object.prototype.hasOwnProperty.call(opt, "if") || evaluateCondition(opt.if, this.flags)
+                    );
+
+                    if (availableChoices.length > 0) {
+                        let picked = availableChoices[0];
+                        if (typeof chooseFn === "function") {
+                            const selection = await chooseFn(step.prompt ?? "Choose:", availableChoices, this.flags);
+                            if (typeof selection === "number" && availableChoices[selection]) {
+                                picked = availableChoices[selection];
+                            } else if (selection && availableChoices.includes(selection)) {
+                                picked = selection;
+                            }
+                        }
+
+                        log.push({
+                            type: "choice",
+                            prompt: step.prompt ?? null,
+                            selected: picked.text ?? "",
+                        });
+
+                        if (Array.isArray(picked.then)) {
+                            for (const subStep of picked.then) {
+                                if (!subStep || typeof subStep !== "object") continue;
+                                if (typeof subStep.text === "string") {
+                                    log.push({
+                                        type: "line",
+                                        speaker: subStep.speaker ?? null,
+                                        expr: subStep.expr ?? null,
+                                        text: subStep.text,
+                                    });
+                                }
+                                if (subStep.set && typeof subStep.set === "object") {
+                                    Object.assign(this.flags, subStep.set);
+                                }
+                            }
+                        }
+
+                        if (picked.goto) {
+                            nextSceneId = picked.goto;
+                            break;
+                        }
+                    }
+                }
+
+                if (step.goto) {
+                    nextSceneId = step.goto;
+                    break;
+                }
+
+                if (step.end) {
+                    ended = step.end;
+                    break;
+                }
+            }
+
+            if (ended) {
+                return { ended, flags: { ...this.flags }, log };
+            }
+
+            sceneId = nextSceneId;
+        }
+
+        return { ended: "completed", flags: { ...this.flags }, log };
+    }
 }
 
 export const DialogueSystem = {
     activeBox: null,
+    runner: new SceneRunner(Scenes),
 
     init() {
-        if(!document.getElementById('dialogueBox')) {
-            this.activeBox = document.createElement('div');
-            this.activeBox.id = 'dialogueBox';
+        if (typeof document === "undefined") return null;
+        const existing = document.getElementById("dialogueBox");
+        if (!existing) {
+            this.activeBox = document.createElement("div");
+            this.activeBox.id = "dialogueBox";
             this.activeBox.style.cssText = `
-            position: absolute; bottom: 20px; left: 20px; right: 20px;
-            background: rgba(0, 0, 0, 0.88); color: #fff; padding: 18px;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            border: 2px solid #4ea8de; border-radius: 6px; z-index: 100;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5); display: none;
+                position: absolute; bottom: 20px; left: 20px; right: 20px;
+                background: rgba(0, 0, 0, 0.88); color: #fff; padding: 18px;
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                border: 2px solid #4ea8de; border-radius: 6px; z-index: 100;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.5); display: none;
             `;
             document.body.appendChild(this.activeBox);
         } else {
-            this.activeBox = document.getElementById('dialogueBox');
+            this.activeBox = existing;
         }
-    }, 
+        return this.activeBox;
+    },
+
+    showLine(speaker, text) {
+        if (!this.activeBox) this.init();
+        if (!this.activeBox) return;
+
+        const safeText = typeof text === "string" && text.trim() ? escapeHtml(text) : "...";
+        const speakerHtml = speaker
+            ? `<strong style="color: #4ea8de; font-size: 1.1em;">${escapeHtml(speaker)}:</strong> `
+            : "";
+
+        this.activeBox.innerHTML = `${speakerHtml}${safeText}`;
+        this.activeBox.style.display = "block";
+    },
 
     showAliceQuote(textKey) {
         if (!this.activeBox) this.init();
-        
+        if (!this.activeBox) return;
+
         const quotes = {
             level_40: `"Careful... as we get stronger, so do they. The 'Digital World' is reacting to us getting stronger... how did my dad program this?"`,
-            condensed: `"The world feels condensed... these boundaries are keeping something out, or keeping us locked in."`
+            condensed: `"The world feels condensed... these boundaries are keeping something out, or keeping us locked in."`,
         };
 
-        let message = quotes[textKey] || textKey;
-        this.activeBox.innerHTML = `<strong style="color: #4ea8de; font-size: 1.1em;">Alice:</strong> ${message}`;
+        const message = Object.prototype.hasOwnProperty.call(quotes, textKey)
+            ? quotes[textKey]
+            : `"I'm still figuring out what all of this means."`;
+
+        this.activeBox.innerHTML = `<strong style="color: #4ea8de; font-size: 1.1em;">Alice:</strong> ${escapeHtml(message)}`;
         this.activeBox.style.display = "block";
     },
-    getConditionalScript(benchedCodename, activeCodename, category) {
-        let characterPool = RescueDialogue[benchedCodename];
-        if (!characterPool) return "Let's Move!";
-        
-        // Check if a specific dynamic line exists for this pairing under benchedSaving
-        if (category === "benchedSaving" && characterPool.specificSaving && characterPool.specificSaving[activeCodename]) {
-            if (Math.random() < 0.5) {
-                return characterPool.specificSaving[activeCodename];
-            } 
+
+    getConditionalScript(benchedCodename, activeCodename, category = "benchedSaving") {
+        const characterPool = RescueDialogue[benchedCodename];
+        if (!characterPool || typeof characterPool !== "object") {
+            return "Let's Move!";
         }
 
-        let linePool = characterPool[category] || characterPool.benchedSaving;
-        let randomIndex = Math.floor(Math.random() * linePool.length);
-        return linePool[randomIndex];
+        if (
+            category === "benchedSaving" &&
+            characterPool.specificSaving &&
+            typeof characterPool.specificSaving[activeCodename] === "string" &&
+            characterPool.specificSaving[activeCodename].trim()
+        ) {
+            if (Math.random() < 0.5) {
+                return characterPool.specificSaving[activeCodename];
+            }
+        }
+
+        const candidatePool = characterPool[category];
+        const linePool = Array.isArray(candidatePool) && candidatePool.length > 0
+            ? candidatePool
+            : (Array.isArray(characterPool.benchedSaving) ? characterPool.benchedSaving : []);
+
+        if (linePool.length === 0) {
+            return "Let's Move!";
+        }
+
+        const randomIndex = Math.floor(Math.random() * linePool.length);
+        return linePool[randomIndex] ?? "Let's Move!";
+    },
+
+    getRetryLine() {
+        const idx = Math.floor(Math.random() * RetryDialogue.length);
+        return RetryDialogue[idx] ?? "I won't mess up this time.";
+    },
+
+    getDungeonEntryLine() {
+        const idx = Math.floor(Math.random() * DungeonEntryDialogue.length);
+        return DungeonEntryDialogue[idx] ?? "Let's do this!";
+    },
+
+    unlockRecipeNotification(recipeName) {
+        const notice = this.runner.unlockRecipe(recipeName);
+        if (notice) {
+            this.showLine(null, notice);
+        }
+        return notice;
+    },
+
+    async playScene(startSceneId, chooseFn = null) {
+        return this.runner.runScene(startSceneId, chooseFn);
     },
 
     hide() {
         if (this.activeBox) {
             this.activeBox.style.display = "none";
         }
-    }
+    },
 };

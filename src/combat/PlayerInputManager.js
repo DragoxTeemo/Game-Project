@@ -1,23 +1,41 @@
-import { act } from "react";
-
-let queuedAction = null;
+import { buildPlayerAction } from "./TurnInput.js";
 
 export class PlayerInputManager {
     constructor() {
         this.pendingAction = null;
         this.isWaitingForInput = false;
+        this._activeResolution = Promise.resolve();
     }
+
     /**
      * Triggered by the UI when the player clicks an action button and selects a target.
+     * Serializes concurrent calls and guarantees `isWaitingForInput` resets on error.
      */
-    async resolvePlayerTurn(actor, weapon, target, grid, enemies, extraParams = {}) {
-        this.isWaitingForInput = true;
-        
-        // This awaits minigames (slider, timing, spam) and builds the fully populated action object
-        const actionPayload = await buildPlayerAction(actor, weapon, target, grid, enemies, extraParams);
-        
-        this.pendingAction = actionPayload;
-        this.isWaitingForInput = false;
+    resolvePlayerTurn(actor, weapon, target, grid, enemies, extraParams = {}) {
+        const runTurnResolution = async () => {
+            this.isWaitingForInput = true;
+            try {
+                // Awaits minigames (slider, timing, spam) and builds the action payload.
+                const actionPayload = await buildPlayerAction(
+                    actor,
+                    weapon,
+                    target,
+                    grid,
+                    enemies,
+                    extraParams
+                );
+                if (actionPayload) {
+                    this.pendingAction = actionPayload;
+                }
+                return actionPayload;
+            } finally {
+                this.isWaitingForInput = false;
+            }
+        };
+
+        const queuedPromise = this._activeResolution.then(runTurnResolution, runTurnResolution);
+        this._activeResolution = queuedPromise.catch(() => {});
+        return queuedPromise;
     }
 
     /**

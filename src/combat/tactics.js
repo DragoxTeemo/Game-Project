@@ -1,25 +1,171 @@
 import { CombatMath } from "./CombatMath.js";
 import { isAlive } from "../data/UnitState.js";
 
+function toFiniteNumber(value, fallback) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function extractCoords(pointOrEntity) {
+    if (!pointOrEntity || typeof pointOrEntity !== "object") return null;
+
+    if (
+        pointOrEntity.position &&
+        typeof pointOrEntity.position.x === "number" &&
+        typeof pointOrEntity.position.y === "number" &&
+        Number.isFinite(pointOrEntity.position.x) &&
+        Number.isFinite(pointOrEntity.position.y)
+    ) {
+        return { x: pointOrEntity.position.x, y: pointOrEntity.position.y };
+    }
+
+    if (
+        typeof pointOrEntity.x === "number" &&
+        typeof pointOrEntity.y === "number" &&
+        Number.isFinite(pointOrEntity.x) &&
+        Number.isFinite(pointOrEntity.y)
+    ) {
+        return { x: pointOrEntity.x, y: pointOrEntity.y };
+    }
+
+    return null;
+}
+
+function normalizeObstacles(gridOrObstacles) {
+    if (Array.isArray(gridOrObstacles) && gridOrObstacles.length > 0 && Array.isArray(gridOrObstacles[0])) {
+        const extracted = [];
+        for (let x = 0; x < gridOrObstacles.length; x++) {
+            const col = gridOrObstacles[x];
+            if (!Array.isArray(col)) continue;
+            for (let y = 0; y < col.length; y++) {
+                const tile = col[y];
+                if (!tile || typeof tile !== "object") continue;
+                const tx = typeof tile.x === "number" ? tile.x : x;
+                const ty = typeof tile.y === "number" ? tile.y : y;
+                const isSolid = Boolean(tile.isSolid || tile.blocksSight || tile.passable === false);
+                const isCover = Boolean(tile.isCover);
+                if (isSolid || isCover) {
+                    extracted.push({
+                        x: tx,
+                        y: ty,
+                        isSolid,
+                        isCover
+                    });
+                }
+            }
+        }
+        return extracted;
+    }
+
+    if (Array.isArray(gridOrObstacles)) {
+        return gridOrObstacles.filter(
+            (obs) => obs && typeof obs === "object" && typeof obs.x === "number" && typeof obs.y === "number"
+        );
+    }
+
+    return [];
+}
+
+function resolveMaxRange(weaponOrRange, fallback = Infinity) {
+    if (typeof weaponOrRange === "number" || typeof weaponOrRange === "string") {
+        const parsed = toFiniteNumber(weaponOrRange, fallback);
+        return parsed >= 0 ? parsed : fallback;
+    }
+    if (weaponOrRange && typeof weaponOrRange === "object") {
+        const raw = weaponOrRange.maxRange ?? weaponOrRange.range ?? fallback;
+        const parsed = toFiniteNumber(raw, fallback);
+        return parsed >= 0 ? parsed : fallback;
+    }
+    return fallback;
+}
+
+function resolveEvasionModifier(target, explicitModifier) {
+    const hasExplicit = explicitModifier !== undefined && explicitModifier !== null;
+    const baseExplicit = hasExplicit ? toFiniteNumber(explicitModifier, 0) : 0;
+
+    if (!target || typeof target !== "object") {
+        return baseExplicit;
+    }
+
+    let unitMod = 0;
+    if (typeof target.evasionModifier === "number" && Number.isFinite(target.evasionModifier)) {
+        unitMod += target.evasionModifier;
+    }
+    if (typeof target.incomingHitModifier === "number" && Number.isFinite(target.incomingHitModifier)) {
+        unitMod += target.incomingHitModifier;
+    }
+
+    const buffList = Array.isArray(target.activeBuffs)
+        ? target.activeBuffs
+        : Array.isArray(target.buffs)
+            ? target.buffs
+            : [];
+
+    for (const buff of buffList) {
+        if (!buff || typeof buff !== "object") continue;
+        if (typeof buff.evasionModifier === "number" && Number.isFinite(buff.evasionModifier)) {
+            unitMod += buff.evasionModifier;
+        } else if (
+            (buff.stat === "evasion" || buff.stat === "incomingHit") &&
+            typeof buff.value === "number" &&
+            Number.isFinite(buff.value)
+        ) {
+            unitMod += buff.value;
+        }
+    }
+
+    if (unitMod === 0) {
+        const label = `${target.name ?? ""} ${target.id ?? ""} ${target.form ?? ""} ${target.archetype ?? ""}`.toLowerCase();
+        if (label.includes("strike")) {
+            unitMod -= 0.10;
+        }
+        if (label.includes("rose")) {
+            const roseStacks = Math.max(1, Math.min(4, toFiniteNumber(target.roseStacks ?? target.petalStacks, 4)));
+            unitMod -= Math.min(0.20, roseStacks * 0.05);
+        }
+    }
+
+    return baseExplicit + unitMod;
+}
+
+export function chebyshev(a, b) {
+    const posA = extractCoords(a);
+    const posB = extractCoords(b);
+    if (!posA || !posB) return Infinity;
+    return Math.max(Math.abs(posA.x - posB.x), Math.abs(posA.y - posB.y));
+}
+
 export class TacticalEnvironment {
     static getTilesAlongLine(source, target) {
-        let tiles = [];
-        let dx = Math.abs(target.x - source.x);
-        let dy = Math.abs(target.y - source.y);
-        let sx = (source.x < target.x) ? 1 : -1;
-        let sy = (source.y < target.y) ? 1 : -1;
+        const start = extractCoords(source);
+        const end = extractCoords(target);
+        if (!start || !end) return [];
+
+        const tiles = [];
+        const dx = Math.abs(end.x - start.x);
+        const dy = Math.abs(end.y - start.y);
+        const sx = start.x < end.x ? 1 : -1;
+        const sy = start.y < end.y ? 1 : -1;
         let err = dx - dy;
-        
-        let current = { x: source.x, y: source.y };
-        
+
+        const current = { x: start.x, y: start.y };
+
         while (true) {
-            if ((current.x !== source.x || current.y !== source.y) && 
-                (current.x !== target.x || current.y !== target.y)) {
+            if (
+                (current.x !== start.x || current.y !== start.y) &&
+                (current.x !== end.x || current.y !== end.y)
+            ) {
                 tiles.push({ x: current.x, y: current.y });
             }
-            
-            if (current.x === target.x && current.y === target.y) break;
-            let e2 = 2 * err;
+
+            if (current.x === end.x && current.y === end.y) break;
+            const e2 = 2 * err;
             if (e2 > -dy) {
                 err -= dy;
                 current.x += sx;
@@ -34,53 +180,64 @@ export class TacticalEnvironment {
 
     /**
      * Evaluates whether an obstacle blocks the line of sight between shooter and target.
-     * 
-     * @future_feature (Combat Execution & Echo/BlazE Integration):
-     * - Hook this method into the skill execution pipeline for ranged CombatActions (e.g., BlazE's Shotgun).
-     * - Feed the calculated visibility state into the combat handler to apply cover penalties (e.g., BlazE's -10% modifier).
-     * - Ensure Echo Sniper inherits this exact evaluation logic when copying ally actions.
-     * 
-     * @param {Object} shooterPos - Attacking entity coordinates {x, y}
-     * @param {Object} enemyPos - Target entity coordinates {x, y}
-     * @returns {boolean} True if an obstacle intersects the line of sight, false otherwise
      */
-
     static evaluateCoverState(shooterPos, enemyPos, obstacles) {
-        let dx = enemyPos.x - shooterPos.x;
-        let dy = enemyPos.y - shooterPos.y;
+        const start = extractCoords(shooterPos);
+        const end = extractCoords(enemyPos);
+        if (!start || !end) return false;
+
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
 
         if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
             return false;
         }
 
-        let pathTiles = this.getTilesAlongLine(shooterPos, enemyPos);
-        return obstacles.some(obs => 
+        const obsList = normalizeObstacles(obstacles);
+        const pathTiles = this.getTilesAlongLine(start, end);
+        return obsList.some(obs =>
             pathTiles.some(tile => tile.x === obs.x && tile.y === obs.y)
         );
     }
 }
-// Found a better solution optimizing Bresenham's Line Algo and a Range-and-Cover Inspection
-export function evaluateAimState(playerPos, targetPos, weapon, obstacles) {
-    let distance = Math.hypot(targetPos.x - playerPos.x, targetPos.y - playerPos.y); //checks the range
-    if (distance > weapon.maxRange) {
+
+/**
+ * Evaluates aim state between attacker/position and target/position.
+ * Supports both (playerPos, targetPos, weapon, obstacles) and
+ * (attacker, target, rangeOrWeapon, gridOrObstacles).
+ *
+ * @returns {"red"|"yellow"|"white"}
+ */
+export function evaluateAimState(playerOrAttacker, targetOrPos, weaponOrRange, obstaclesOrGrid = []) {
+    const start = extractCoords(playerOrAttacker);
+    const end = extractCoords(targetOrPos);
+    if (!start || !end) {
+        return "red";
+    }
+
+    const maxRange = resolveMaxRange(weaponOrRange, Infinity);
+    const distance = Math.hypot(end.x - start.x, end.y - start.y);
+    if (distance > maxRange) {
         return "red"; // Out of range
     }
- 
-    let pathTiles = TacticalEnvironment.getTilesAlongLine(playerPos, targetPos); // Bresenham's line algo
+
+    const obstacles = normalizeObstacles(obstaclesOrGrid);
+    const pathTiles = TacticalEnvironment.getTilesAlongLine(start, end);
     let hasSolidBlock = false;
     let hasCover = false;
- 
-    for (let tile of pathTiles) {
-        let obstacle = obstacles.find(o => o.x === tile.x && o.y === tile.y); // check if obstacle blocks target
+
+    for (const tile of pathTiles) {
+        const obstacle = obstacles.find(o => o.x === tile.x && o.y === tile.y);
         if (obstacle) {
             if (obstacle.isSolid) {
                 hasSolidBlock = true;
-                break; 
+                break;
             } else if (obstacle.isCover) {
                 hasCover = true;
             }
         }
     }
+
     if (hasSolidBlock) return "red";
     if (hasCover) return "yellow";
     return "white";
@@ -88,99 +245,129 @@ export function evaluateAimState(playerPos, targetPos, weapon, obstacles) {
 
 /**
  * Calculates tiles within a forward-facing cone.
- * @param {Object} origin - Attacker's coordinates {x, y}
- * @param {Object} direction - Normalized aiming vector e.g., {x: 0, y: -1} for North
- * @param {number} range - Weapon range (e.g., 2 for Titan Greatsword)
- * @returns {Array<Object>} Array of tile coordinates inside the cone
  */
+export function getConeTiles(origin, direction, range) {
+    const start = extractCoords(origin);
+    if (!start) return [];
 
-function getConeTiles(origin, direction, range) {
-    let affectedTiles = [];
+    const safeRange = Math.max(1, Math.floor(toFiniteNumber(range, 1)));
+    const rawDx = toFiniteNumber(direction?.x, 0);
+    const rawDy = toFiniteNumber(direction?.y, -1);
 
-    for (let d = 1; d <= range; d++) {
-        let centerX = origin.x + (direction.x * d);
-        let centerY = origin.y + (direction.y * d);
-        
-        affectedTiles.push({ x: centerX, y: centerY});
+    let dirX = rawDx;
+    let dirY = rawDy;
+    if (dirX === 0 && dirY === 0) {
+        dirY = -1;
+    } else if (Math.abs(dirX) > 1 || Math.abs(dirY) > 1) {
+        const len = Math.hypot(dirX, dirY) || 1;
+        dirX = Math.round(dirX / len);
+        dirY = Math.round(dirY / len);
+    }
 
-        // Spread outwards perpendicularly based on distance
-        // Distance 1 = width of 3 (center + 1 left + 1 right)
-        // Distance 2 = width of 5 (center + 2 left + 2 right)
-        let perpX = direction.y;
-        let perpY = -direction.x;
-        
+    const affectedTiles = [];
+
+    for (let d = 1; d <= safeRange; d++) {
+        const centerX = start.x + (dirX * d);
+        const centerY = start.y + (dirY * d);
+
+        affectedTiles.push({ x: centerX, y: centerY });
+
+        const perpX = dirY;
+        const perpY = -dirX;
+
         for (let w = 1; w <= d; w++) {
-            affectedTiles.push({x: centerX + (perpX * w), y: centerY + (perpY * w)});
+            affectedTiles.push({ x: centerX + (perpX * w), y: centerY + (perpY * w) });
             affectedTiles.push({ x: centerX - (perpX * w), y: centerY - (perpY * w) });
         }
     }
+
     return affectedTiles;
 }
 
-
 /**
- * Executes Ace's Titan Greatsword swing against a target tile.
- * If the target contains breakable scrap, it clears it to floor.
- * Natural walls remain completely unaffected.
- * 
- * @param {Object} character - The acting character (e.g., Ace)
- * @param {Object} targetTilePos - Grid coordinates {x, y} being attacked
- * @param {Array<Array>} grid - The active 15x15 micro-map grid
- * @returns {boolean} True if scrap was destroyed, false otherwise
+ * Executes Ace's Titan Greatsword swing against a target cone on the grid.
+ * Clears breakable scrap to floor tiles and applies damage to living enemies via CombatMath.
  */
+export function executeAceGreatSword(
+    character,
+    originPos,
+    aimDirection,
+    grid,
+    enemiesInRoom = [],
+    minigameMultiplier = 1.0
+) {
+    const weapon = character?.weapon ?? character?.activeWeapon ?? null;
+    if (!character || !weapon) {
+        return { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
+    }
 
-function executeAceGreatSword(character, originPos, aimDirection, grid, enemiesInRoom, minigameMultiplier = 1.0) {
-    if (!character || character.weapon.scope !== "AOE_CONE") return { enemiesDamaged: 0, scrapDestroyed: 0 };
+    const scope = weapon.scope ?? character.action?.scope ?? "AOE_CONE";
+    if (scope !== "AOE_CONE" && scope !== "CONE_ADJACENT") {
+        return { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
+    }
 
-    let targetTiles = getConeTiles(originPos, aimDirection, character.weapon.range);
-    let hitResults = { enemiesDamaged: 0, scrapDestroyed: 0 };
+    const coneOrigin = extractCoords(originPos) ?? extractCoords(character);
+    if (!coneOrigin || !Array.isArray(grid) || grid.length === 0) {
+        return { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
+    }
 
-    for (let pos of targetTiles) {
-        // Bound check
-        if (pos.x >= 0 && pos.x < grid.length && pos.y >= 0 && pos.y < grid[0].length) {
-            let tile = grid[pos.x][pos.y];
+    const range = Math.max(1, toFiniteNumber(weapon.range ?? weapon.maxRange, 2));
+    const basePower = Math.max(0, toFiniteNumber(weapon.basePower ?? weapon.power ?? character.strength, 10));
+    const mult = Math.max(0, toFiniteNumber(minigameMultiplier, 1.0));
+    const element = weapon.element ?? character.elements ?? character.element ?? "Physical";
 
-            // Destroy scrap
-            if (tile.type === "scrap" && !tile.isIndestructible) {
-                grid[pos.x][pos.y] = { type: "floor", isIndestructible: false, isCover: false };
-                hitResults.scrapDestroyed++;
-            }
-            
-            let enemyOnTile = enemiesInRoom.find(e => e.x === pos.x && e.y === pos.y);
-            if (enemyOnTile) {
-                let finalDamage = Math.floor(character.weapon.basePower * minigameMultiplier);
-                enemyOnTile.hp -= finalDamage;
-                hitResults.enemiesDamaged++;
-            }
+    const targetTiles = getConeTiles(coneOrigin, aimDirection, range);
+    const hitResults = { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
+    const hitEnemyIds = new Set();
+    const enemiesList = Array.isArray(enemiesInRoom) ? enemiesInRoom : [];
+
+    for (const pos of targetTiles) {
+        if (pos.x < 0 || pos.x >= grid.length) continue;
+        const col = grid[pos.x];
+        if (!Array.isArray(col) || pos.y < 0 || pos.y >= col.length) continue;
+
+        const tile = col[pos.y];
+        if (tile && tile.type === "scrap" && !tile.isIndestructible) {
+            col[pos.y] = { type: "floor", isIndestructible: false, isCover: false };
+            hitResults.scrapDestroyed++;
+        }
+
+        if (mult <= 0) continue;
+
+        for (const enemy of enemiesList) {
+            if (!enemy || !isAlive(enemy) || hitEnemyIds.has(enemy)) continue;
+            const enemyPos = extractCoords(enemy);
+            if (!enemyPos || enemyPos.x !== pos.x || enemyPos.y !== pos.y) continue;
+
+            hitEnemyIds.add(enemy);
+            const rawDamage = CombatMath.calculatePhysicalDamage(character, enemy, basePower);
+            const elementMult = CombatMath.elementMultiplier(enemy, element);
+            const scaledDamage = Math.max(0, Math.floor(rawDamage * elementMult * mult));
+            const applied = CombatMath.applyDamage(enemy, scaledDamage);
+
+            hitResults.totalDamage += applied;
+            hitResults.enemiesDamaged++;
         }
     }
-    return hitResults; // Triggers UI canvas juice (screen shake) if true
+
+    return hitResults;
 }
 
 /**
  * Calculates the dynamic hit probability between an attacker and a target.
  * Enforces a guaranteed floor and ceiling to prevent frustrating RNG lockouts.
- * 
- * @param {Object} attacker - Rider or Virus instance executing the attack
- * @param {Object} target - Rider or Virus instance receiving the attack
- * @param {number} characterEvasionModifier - Flat or scaling modifier (e.g., -0.10 for Strike, -0.20 max for Rose)
- * @returns {number} Final hit probability percentage (bounded between 15% and 95%)
  */
-
-function calculateHitProb(attacker, target, characterEvasionModifier = 0) {
+export function calculateHitProb(attacker, target, characterEvasionModifier = 0) {
     const BASE_HIT_CHANCE = 0.75;
 
-    // Extract speed stat (defaults to 10 if undefined)
-    let attackSpeed = attacker.speed || 10;
-    let targetSpeed = target.speed || 10; 
+    const attackSpeed = Math.max(1, toFiniteNumber(attacker?.speed, 10));
+    const targetSpeed = Math.max(1, toFiniteNumber(target?.speed, 10));
 
-    // Calculate speed delta ratio (capped to prevent extreme outliers)
-    let speedDelta = (attackSpeed - targetSpeed) * 0.0005; // 0.5% shift per speed point difference    
-    
-    //Factor character's stat; Strike has a -10% to any incoming attacks, Rose starts at 5 and scales up to -20%
-    let finalHitChance = BASE_HIT_CHANCE + speedDelta + characterEvasionModifier;
+    const rawSpeedDelta = (attackSpeed - targetSpeed) * 0.005;
+    const speedDelta = Math.max(-0.20, Math.min(0.20, rawSpeedDelta));
 
-    // Hard bounds guarantee that no unit is completely untouchable (minimum 15% hit chance) 
-    // and no attack is a guaranteed whiff against a sluggish target (maximum 95% hit chance)
+    const resolvedMod = resolveEvasionModifier(target, characterEvasionModifier);
+
+    const finalHitChance = BASE_HIT_CHANCE + speedDelta + resolvedMod;
     return Math.min(0.95, Math.max(0.15, finalHitChance));
 }

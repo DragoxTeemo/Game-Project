@@ -6,11 +6,9 @@ import { executeWeaponAttack } from "../combat/weaponExecutionEngine.js";
 import { executeSpellCast } from "../combat/SpellExecutionEngine.js";
 import { executeFirearmAction, executeBasicAttack } from "../combat/FirearmEngine.js";
 import { getFoeBasicActions } from "../data/foeConfig.js";
-import { getReachableTiles, unitMovePoints } from "../combat/pathfinding.js";
-import { createOpenGrid, placeUnits } from "../combat/placement.js";
-import { isAlive } from "../combat/unitState.js";
-import { getLegalActions, getValidTargets, getMoveTiles, previewAction, validatePlayerAction } from "../combat/turnInput.js";
-import { buildLoadout } from "../combat/Loadout.js";
+import { getReachableTiles, unitMovePoints } from "../combat/Pathfinding.js";
+import { createOpenGrid, placeUnits } from "../combat/Placement.js";
+import { isAlive } from "../data/UnitState.js";
 import { PlayerInputManager } from "../combat/PlayerInputManager.js";
 
 export class GameDirector {
@@ -18,6 +16,7 @@ export class GameDirector {
         this.party = [];
         this.benchedParty = [];
         this.activeEnemies = [];
+        this.activeRoomNode = null;
         this.grid = null;
         this.heroMana = new SharedManaPool(20, 100);
         this.villainMana = new SharedManaPool(20, 100);
@@ -28,38 +27,71 @@ export class GameDirector {
         this.gameState = "MAP_EXPLORATION"; // MAP_EXPLORATION, COMBAT, CUTSCENE, FINISHER
         this.rescueTimerId = null;
         this.finisherTimerId = null;
+        this.transitionToken = 0;
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
         this.inputManager = new PlayerInputManager();
     }
- 
+
+    clearLifecycleTimers() {
+        if (this.rescueTimerId !== null) {
+            clearTimeout(this.rescueTimerId);
+            this.rescueTimerId = null;
+        }
+        if (this.finisherTimerId !== null) {
+            clearTimeout(this.finisherTimerId);
+            this.finisherTimerId = null;
+        }
+    }
+
     initializeParty(riderKeys) {
-        this.party = riderKeys.map(key => {
+        this.party = (Array.isArray(riderKeys) ? riderKeys : []).map(key => {
             const rider = new MaskedRider(key, MaskedRiderRegistry[key]);
             rider.faction = "hero";
-            rider.x = 0; rider.y = 0;
+            rider.x = 0;
+            rider.y = 0;
             return rider;
         });
         this.updateGroupLevel();
     }
 
-    updateGroupLevel() { 
-        this.currentGroupLevel = calculateGroupAverageLevel(this.party); 
+    updateGroupLevel() {
+        this.currentGroupLevel = calculateGroupAverageLevel(this.party);
     }
 
-    // grid: a micro map from the world generator (grid[x][y]); falls back to an open 15x15
-    transitionToCombat(roomNode, grid = null) {
-        clearTimeout(this.rescueTimerId);
-        clearTimeout(this.finisherTimerId);
+    // grid: a micro map from the world generator (grid[x][y]); falls back to roomNode dimensions or open 15x15
+    transitionToCombat(roomNode = null, grid = null) {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
+        this.activeRoomNode = roomNode && typeof roomNode === "object" ? roomNode : null;
         this.gameState = "COMBAT";
         this.currentRound = 0;
         this.combatEnded = false;
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
+
         this.heroMana.reset();
         this.villainMana.reset();
         this.updateGroupLevel();
-        this.grid = grid ?? createOpenGrid(15, 15);
-        this.activeEnemies = EncounterDirector.generateRoomEncounter(this.currentGroupLevel);
+
+        const width = Number.isFinite(this.activeRoomNode?.width) ? Math.max(4, this.activeRoomNode.width) : 15;
+        const height = Number.isFinite(this.activeRoomNode?.height) ? Math.max(4, this.activeRoomNode.height) : 15;
+        this.grid = grid ?? this.activeRoomNode?.grid ?? createOpenGrid(width, height);
+
+        const generated = EncounterDirector.generateRoomEncounter(this.currentGroupLevel, this.activeRoomNode);
+        this.activeEnemies = Array.isArray(generated)
+            ? generated
+            : Array.isArray(generated?.enemies)
+                ? generated.enemies
+                : [];
+
         this.activeEnemies.forEach(e => { e.faction = "villain"; });
         placeUnits(this.grid, this.party, this.activeEnemies);
-        this.advanceRound();
+
+        if (token === this.transitionToken) {
+            this.advanceRound();
+        }
     }
 
     advanceRound() {
@@ -69,7 +101,7 @@ export class GameDirector {
         this.turnQueue = this.buildTurnQueue();
     }
 
-    // Strict Speed-based turn order: every conscious combatant from both sides acts once per round, 
+    // Strict Speed-based turn order: every conscious combatant from both sides acts once per round,
     // highest speed first. On a tied speed, hero always goes before villain.
     buildTurnQueue() {
         return [...this.party, ...this.activeEnemies].filter(isAlive).sort((a, b) => {
@@ -87,101 +119,175 @@ export class GameDirector {
         return null;
     }
 
-    processNextTurn() {
-        if (this.combatEnded) return null;
-        let actor = this.getNextActor();
-        if (!actor) { this.advanceRound(); actor = this.getNextActor(); }
+    async processNextTurn() {
+        if (this.combatEnded || this.gameState !== "COMBAT" || this.awaitingHeroInput) {
+            return null;
+        }
+
+        let actor = this.pendingActor && isAlive(this.pendingActor)
+            ? this.pendingActor
+            : this.getNextActor();
+        this.pendingActor = null;
+
+        if (!actor) {
+            this.advanceRound();
+            actor = this.getNextActor();
+        }
         if (!actor) return null;
- 
-        this.dispatchActorTurn(actor);
- 
-        if (this.checkPartyDefeatState()) { this.combatEnded = true; return actor; }
-        if (this.checkEnemyDefeatState()) this.combatEnded = true;
+
+        const completed = await this.dispatchActorTurn(actor);
+        if (!completed) {
+            return actor;
+        }
+
+        if (this.checkPartyDefeatState()) {
+            this.combatEnded = true;
+            return actor;
+        }
+        if (this.checkEnemyDefeatState()) {
+            this.combatEnded = true;
+        }
         return actor;
     }
 
     // Move only to a tile inside the unit's budget; prevents UI or AI from teleporting.
     moveUnit(unit, dest) {
-        if (!dest) return false;
+        if (!dest || !this.grid) return false;
         const units = [...this.party, ...this.activeEnemies].filter(isAlive);
         const ok = getReachableTiles(this.grid, unit, unitMovePoints(unit), units, unit)
             .some(t => t.x === dest.x && t.y === dest.y);
-        if (ok) { unit.x = dest.x; unit.y = dest.y; }
+        if (ok) {
+            unit.x = dest.x;
+            unit.y = dest.y;
+        }
         return ok;
     }
 
-    // Branches on actor.faction. Heroes pull from a queued player choice (stubbed - no
-    // input system exists yet); villains call Virus.chooseAction directly against the
-    // spells available to their archetype. Either path routes into resolveAction() with
-    // the correct shared mana pool for that side.
-    dispatchActorTurn(actor) {
+    async dispatchActorTurn(actor) {
         if (actor.faction === "hero") {
-            const q = this.getQueuePlayerAction(actor);
+            let q = this.getQueuePlayerAction(actor);
             if (!q) {
-                // If no action is queued, trigger UI prompt for this hero and return
-                window.uiController?.promptPlayerAction(actor, this.grid, this.activeEnemies);
-                return; 
+                this.pendingActor = actor;
+                this.awaitingHeroInput = true;
+                try {
+                    const ui = typeof window !== "undefined" ? window.uiController : null;
+                    if (ui && typeof ui.promptPlayerAction === "function") {
+                        const uiResult = await ui.promptPlayerAction(actor, this.grid, this.activeEnemies);
+                        q = this.getQueuePlayerAction(actor) ?? uiResult ?? null;
+                    }
+                } finally {
+                    this.awaitingHeroInput = false;
+                }
             }
-            
+
+            if (!q) {
+                // Keep actor pending so the next turn tick resumes this hero instead of skipping them.
+                this.pendingActor = actor;
+                return false;
+            }
+
+            this.pendingActor = null;
             if (q.moveTo) this.moveUnit(actor, q.moveTo);
             if (q.item) {
                 this.resolveAction(actor, q.item, q.target, this.heroMana, this.activeEnemies, q);
             }
-            return;
+            return true;
         }
-        
-        // Villain AI
-        const plan = actor.takeTurn({
-            grid: this.grid,
-            party: this.party,
-            allies: this.activeEnemies,
-            availableActions: getFoeBasicActions(actor.archetype), 
-            manaPool: this.villainMana
-        });
-        if (plan.moveTo) { actor.x = plan.moveTo.x; actor.y = plan.moveTo.y; } // AI only picks reachable tiles
-        if (plan.action) this.resolveAction(actor, plan.action, plan.target, this.villainMana, this.party, {});
+
+        // Villain / AI turn (supports Virus.takeTurn and safe fallback for MaskedRider enemies)
+        const availableActions = getFoeBasicActions(actor.archetype);
+        const plan = typeof actor.takeTurn === "function"
+            ? actor.takeTurn({
+                grid: this.grid,
+                party: this.party,
+                allies: this.activeEnemies,
+                availableActions,
+                manaPool: this.villainMana
+            })
+            : this.buildFallbackUnitPlan(actor, availableActions);
+
+        if (plan?.moveTo) {
+            this.moveUnit(actor, plan.moveTo);
+        }
+        if (plan?.action) {
+            this.resolveAction(actor, plan.action, plan.target, this.villainMana, this.party, {});
+        }
+        return true;
     }
 
-    
+    buildFallbackUnitPlan(actor, availableActions = []) {
+        const livingHeroes = this.party.filter(isAlive);
+        if (!livingHeroes.length) return { moveTo: null, action: null, target: null };
+
+        const target = livingHeroes.reduce((closest, candidate) => {
+            const distCandidate = Math.hypot((candidate.x ?? 0) - (actor.x ?? 0), (candidate.y ?? 0) - (actor.y ?? 0));
+            const distClosest = Math.hypot((closest.x ?? 0) - (actor.x ?? 0), (closest.y ?? 0) - (actor.y ?? 0));
+            return distCandidate < distClosest ? candidate : closest;
+        }, livingHeroes[0]);
+
+        const fallbackAction = actor.weapon ?? (Array.isArray(availableActions) ? availableActions[0] : null) ?? null;
+        return { moveTo: null, action: fallbackAction, target };
+    }
+
     // Input handler should return { item, target, rounds, mode: "fire"|"reload", moveTo?, aimDirection? }.
     // BlazE's rifle needs no target. Reload is { item: firearm, mode: "reload" }.
     getQueuePlayerAction(actor) {
-        return this.inputManager.consumeAction();
+        return this.inputManager.consumeAction(actor);
     }
-    
-    // Shared routing between the two execution engines: a MagicSpell always carries
-    // magicCost (even 0 is a defined number), a CharacterWeapon never does - that's
-    // the distinguishing field used to pick the engine.
+
+    // Shared routing between the execution engines: a MagicSpell carries numeric magicCost
+    // (or type === "Magic"), whereas a CharacterWeapon or Firearm never carries magicCost.
     resolveAction(actor, item, target, manaPool, targetPool, extra = {}) {
         if (!item) return { success: false, reason: "No action item provided." };
-        if (item.type === "Magic") {
+
+        const isSpell = typeof item.magicCost === "number" || item.type === "Magic";
+        if (isSpell) {
             return executeSpellCast(actor, target, item, manaPool, targetPool, extra.minigameResult, this.grid);
         }
         if (item.type === "FIREARM") {
-            return executeFirearmAction(actor, item, { 
-                mode: extra.mode, target, rounds: extra.rounds, grid: this.grid, enemies: targetPool 
+            return executeFirearmAction(actor, item, {
+                mode: extra.mode,
+                target,
+                rounds: extra.rounds,
+                grid: this.grid,
+                enemies: targetPool
             });
         }
         if (item.minigameType) {
-            return executeWeaponAttack(actor, target, item, [], this.grid, targetPool, extra.aimDirection ?? null, extra.minigameResult);
+            return executeWeaponAttack(
+                actor,
+                target,
+                item,
+                [],
+                this.grid,
+                targetPool,
+                extra.aimDirection ?? null,
+                extra.minigameResult
+            );
         }
         return executeBasicAttack(actor, item, target, this.grid);
     }
 
     resolveCombatVictory() {
+        this.clearLifecycleTimers();
+        this.transitionToken++;
         if (!this.activeEnemies.length) return;
+
         const pool = this.activeEnemies.reduce((s, e) => s + (e.xpReward || 0), 0);
-        distributeAdjustedEXP(this.party, this.benchedParty, pool);
+        distributeAdjustedEXP(pool, this.party, this.benchedParty);
         this.activeEnemies = [];
+        this.activeRoomNode = null;
         this.gameState = "MAP_EXPLORATION";
         this.currentRound = 0;
         this.turnQueue = [];
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
         this.combatEnded = false;
         this.heroMana.reset();
         this.villainMana.reset();
         this.updateGroupLevel();
     }
- 
+
     checkPartyDefeatState() {
         if (this.party.length > 0 && this.party.every(r => !isAlive(r))) {
             this.triggerRescueCutscene();
@@ -190,22 +296,28 @@ export class GameDirector {
         return false;
     }
 
-    /**
-     * Character dialogue will occur after awakening from the campfire, active members who lost will state:
-     * (Rose and Star): "Sorry for not being strong enough"
-     * (Ace and BlazE): "I won't mess up this time."
-     * Echo: "Sorry for failing y'all"
-     * Strike: "I want payback!"
-     */
     triggerRescueCutscene() {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
         this.gameState = "CUTSCENE";
         this.activeEnemies = [];
         this.turnQueue = [];
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
+
         this.rescueTimerId = setTimeout(() => {
-            this.party.forEach(r => { r.hp = Math.floor(r.maxHp * 0.25); r.isDefeated = false; });
+            this.rescueTimerId = null;
+            if (token !== this.transitionToken || this.gameState !== "CUTSCENE") {
+                return;
+            }
+            this.party.forEach(r => {
+                const safeMaxHp = Number.isFinite(r.maxHp) && r.maxHp > 0 ? r.maxHp : 1;
+                r.hp = Math.max(1, Math.floor(safeMaxHp * 0.25));
+                r.isDefeated = false;
+            });
             this.gameState = "MAP_EXPLORATION";
             this.combatEnded = false;
-            this.rescueTimerId = null;
         }, 3000);
     }
 
@@ -216,12 +328,21 @@ export class GameDirector {
         }
         return false;
     }
- 
+
     triggerRiderFinisher() {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
         this.gameState = "FINISHER";
         this.finisherTimerId = setTimeout(() => {
-            this.activeEnemies.forEach(e => { e.hp = 0; e.isDefeated = true; });
             this.finisherTimerId = null;
+            if (token !== this.transitionToken || this.gameState !== "FINISHER") {
+                return;
+            }
+            this.activeEnemies.forEach(e => {
+                e.hp = 0;
+                e.isDefeated = true;
+            });
             this.resolveCombatVictory();
         }, 2000);
     }

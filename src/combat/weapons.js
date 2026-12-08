@@ -9,6 +9,20 @@ export const WeaponType = {
     DRAGON_CLAW: "Dragon Claws"  // Star's Dragon Form 
 };
 
+function toFiniteNonNegative(value, fallback) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) {
+        return fallback;
+    }
+    return num;
+}
+
 export class CharacterWeapon {
     constructor(name, type, basePower, range, scope, minigameType) {
         this.name = name;
@@ -46,11 +60,11 @@ export const FirearmSpec = {
     }, 
     SHOTGUN: {
         name: "Shotgun", type: WeaponType.RANGED_GUN, scope: "CONE_ADJACENT", minigameType: "RNG", element: "Physical",
-        basePower: 22, range: 5, accuracy: 85, magSize: 6, secondaryMult: 0.6
+        basePower: 22, range: 5, accuracy: 85, magSize: 6, defaultReserve: 12, secondaryMult: 0.6
     },
     RIFLE: {
         name: "Rifle", type: WeaponType.RANGED_GUN, scope: "ALL_RANDOM", minigameType: "RNG", element: "Physical",
-        basePower: 14, range: 99, accuracy: 70, magSize: 30
+        basePower: 14, range: 99, accuracy: 70, magSize: 30, defaultReserve: 60
     },
     // Echo Range: 10 damage, 6 magSize, infinite ammo, firearm reload logic when mag == 0
     ECHO_RANGE: {
@@ -64,23 +78,40 @@ export const FirearmSpec = {
     }
 };
 
-export function createFirearm(key, reserve = 0) {
+export function createFirearm(key, reserve) {
     const spec = FirearmSpec[key];
     if (!spec) return null;
-    return {...spec, mag: spec.magSize, reserve: spec.infiniteReserve ? Infinity : reserve};
-}
 
-export function addReserve(firearm, amount) {
-    if (!firearm || firearm.infiniteReserve || firearm.reserve === Infinity) {
-        return firearm;
-    }
+    const fallbackReserve = toFiniteNonNegative(spec.defaultReserve, 0);
+    const initialReserve = reserve === undefined
+        ? fallbackReserve
+        : toFiniteNonNegative(reserve, fallbackReserve);
+
     return {
-        ...firearm,
-        reserve: firearm.reserve + amount
+        ...spec,
+        mag: spec.magSize,
+        reserve: spec.infiniteReserve ? Infinity : initialReserve
     };
 }
 
-export const createBlazeArsenal = (rifleReserve = 0, shotgunReserve = 0) => ({
+export function addReserve(firearm, amount) {
+    if (!firearm || typeof firearm !== "object") {
+        return firearm;
+    }
+    if (firearm.infiniteReserve || firearm.reserve === Infinity) {
+        return { ...firearm, reserve: Infinity };
+    }
+
+    const safeAmount = toFiniteNonNegative(amount, 0);
+    const currentReserve = toFiniteNonNegative(firearm.reserve, 0);
+
+    return {
+        ...firearm,
+        reserve: currentReserve + safeAmount
+    };
+}
+
+export const createBlazeArsenal = (rifleReserve, shotgunReserve) => ({
     PISTOL: createFirearm("PISTOL"),
     RIFLE: createFirearm("RIFLE", rifleReserve),
     SHOTGUN: createFirearm("SHOTGUN", shotgunReserve)

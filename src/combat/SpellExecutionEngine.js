@@ -1,16 +1,35 @@
 import { CombatAction } from "./CombatAction.js";
 import { CombatMath } from "./CombatMath.js";
 import { evaluateAimState } from "./tactics.js";
-import { isAlive } from "./unitState.js";
+import { isAlive } from "../data/UnitState.js";
+
+function normalizeMultiplier(minigameResult) {
+    if (!minigameResult || typeof minigameResult !== "object") {
+        return { multiplier: 1.0, text: "Hit!" };
+    }
+    const raw = Number(minigameResult.multiplier);
+    const multiplier = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const text = typeof minigameResult.text === "string" && minigameResult.text.trim()
+        ? minigameResult.text
+        : (multiplier > 0 ? "Hit!" : "Miss!");
+
+    return {
+        ...minigameResult,
+        multiplier,
+        text,
+    };
+}
 
 /**
- * @param attacker       caster (MaskedRider or Virus)
- * @param primaryTarget  single target (ignored for AOE)
- * @param spell          MagicSpell
- * @param manaPool       the caster side's SharedManaPool
- * @param targetPool     all valid AOE targets (heroes cast with activeEnemies, villains with party)
- * @param minigameResult optional pre-resolved outcome; defaults to a guaranteed hit
- * @param grid           when given, single-target casts need range + line of sight and fail before spending mana
+ * Executes a magic spell against a single target or an AOE target pool.
+ *
+ * @param {Object} attacker       Caster unit (`MaskedRider` or `Virus`)
+ * @param {Object|null} primaryTarget Single target (ignored for AOE)
+ * @param {Object} spell          `MagicSpell` definition
+ * @param {Object|null} manaPool  Caster side's `SharedManaPool`
+ * @param {Array<Object>} targetPool Candidate AOE targets
+ * @param {Object|null} minigameResult Optional pre-resolved outcome; defaults to full hit
+ * @param {Array<Array<Object>>|null} grid Optional battle grid for single-target range and sight check
  */
 export function executeSpellCast(
     attacker,
@@ -21,17 +40,34 @@ export function executeSpellCast(
     minigameResult = null,
     grid = null
 ) {
+    if (!spell || typeof spell !== "object") {
+        return {
+            success: false,
+            reason: "no_spell",
+            action: null,
+        };
+    }
+
     const action = new CombatAction(
-        spell?.name,
+        spell.name,
         "Magic",
-        spell?.element,
-        spell?.basePower,
-        spell?.scope,
-        spell?.range,
-        spell?.magicCost
+        spell.element,
+        spell.basePower,
+        spell.scope,
+        spell.range,
+        spell.magicCost
     );
 
-    if (manaPool && typeof manaPool.canAfford === "function" && !manaPool.canAfford(action.magicCost)) {
+    if (!isAlive(attacker)) {
+        return {
+            success: false,
+            reason: "caster_defeated",
+            action,
+        };
+    }
+
+    const hasCanAfford = Boolean(manaPool && typeof manaPool.canAfford === "function");
+    if (hasCanAfford && !manaPool.canAfford(action.magicCost)) {
         return {
             success: false,
             reason: "Not enough shared mana.",
@@ -39,8 +75,22 @@ export function executeSpellCast(
         };
     }
 
-    const isAoe = action.isAreaOfEffect();
-    if (!isAoe && grid) {
+    const isAoe = typeof action.isAreaOfEffect === "function"
+        ? action.isAreaOfEffect()
+        : action.scope === "AOE" || action.scope === "AOE_CONE";
+
+    let validTargets = [];
+    if (isAoe) {
+        const candidates = Array.isArray(targetPool) ? targetPool : [];
+        validTargets = candidates.filter((unit) => isAlive(unit));
+        if (validTargets.length === 0) {
+            return {
+                success: false,
+                reason: "no_targets",
+                action,
+            };
+        }
+    } else {
         if (!isAlive(primaryTarget)) {
             return {
                 success: false,
@@ -48,28 +98,19 @@ export function executeSpellCast(
                 action,
             };
         }
-        if (evaluateAimState(attacker, primaryTarget, action.range, grid) === "red") {
+        if (grid && evaluateAimState(attacker, primaryTarget, action.range, grid) === "red") {
             return {
                 success: false,
                 reason: "no_sight",
                 action,
             };
         }
+        validTargets = [primaryTarget];
     }
 
-    const rawMultiplier = minigameResult && typeof minigameResult === "object"
-        ? Number(minigameResult.multiplier)
-        : 1.0;
-    const multiplier = Number.isFinite(rawMultiplier) ? Math.max(0, rawMultiplier) : 0;
-    const result = {
-        ...(minigameResult && typeof minigameResult === "object" ? minigameResult : {}),
-        multiplier,
-        text: typeof minigameResult?.text === "string"
-            ? minigameResult.text
-            : (multiplier > 0 ? "Hit!" : "Miss!"),
-    };
+    const resolvedMinigame = normalizeMultiplier(minigameResult);
 
-    // Casting costs mana even on a miss once pre-cast validation passes
+    // Spend mana once target and line-of-sight checks pass, even if the minigame misses.
     if (manaPool && typeof manaPool.spend === "function") {
         manaPool.spend(action.magicCost);
     }
@@ -79,17 +120,13 @@ export function executeSpellCast(
         totalDamageDealt: 0,
     };
 
-    if (multiplier > 0) {
-        const targets = isAoe
-            ? (Array.isArray(targetPool) ? targetPool : [])
-            : [primaryTarget];
-
-        for (const target of targets) {
+    if (resolvedMinigame.multiplier > 0) {
+        for (const target of validTargets) {
             if (!isAlive(target)) continue;
 
             const raw = CombatMath.calculateMagicDamage(attacker, target, action.power);
             const fx = CombatMath.elementMultiplier(target, action.element);
-            const scaledDamage = Math.max(0, Math.floor(raw * fx * multiplier));
+            const scaledDamage = Math.max(0, Math.floor(raw * fx * resolvedMinigame.multiplier));
             const appliedDamage = CombatMath.applyDamage(target, scaledDamage);
 
             hitResults.enemiesDamaged++;
@@ -99,9 +136,9 @@ export function executeSpellCast(
 
     return {
         success: true,
-        hit: multiplier > 0,
+        hit: resolvedMinigame.multiplier > 0,
         action,
-        minigameResult: result,
+        minigameResult: resolvedMinigame,
         hitResults,
     };
 }

@@ -1,25 +1,45 @@
+import { addReserve } from "../combat/weapons.js";
+
+function toFiniteNonNegative(value, fallback = 0) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function resolveUnitLevel(unit, fallback = 1) {
+    if (!unit || typeof unit !== "object") return fallback;
+    const raw = unit.level ?? unit.currentLevel ?? fallback;
+    return Math.max(1, Math.floor(toFiniteNonNegative(raw, fallback)));
+}
+
 export class CraftingSystem {
     static getCraftingRecipes() {
         return {
             // Ammo Recipes
             RIFLE_AMMO: { type: "AMMO", name: "Rifle Rounds", baseYield: 8, scrapCost: 20, target: "RIFLE" },
             SHOTGUN_SHELL: { type: "AMMO", name: "Shotgun Shells", baseYield: 3, scrapCost: 35, target: "SHOTGUN" },
-            
-            // Future Food Recipes Example
-            HEALING_STEW: { 
-                type: "FOOD", 
-                name: "Vitality Stew", 
-                scrapCost: 10, 
+
+            // Food Recipes
+            HEALING_STEW: {
+                type: "FOOD",
+                name: "Vitality Stew",
+                scrapCost: 10,
                 ingredientsRequired: { MUSHROOM: 2, HERB: 1 },
-                effect: { hpHeal: 50 } 
+                effect: { hpHeal: 50 }
             }
         };
     }
 
     static getStarDiceSides(level) {
-        if (level >= 75) return 12;
-        if (level >= 50) return 10;
-        if (level >= 25) return 8;
+        const lvl = Math.max(1, Math.floor(toFiniteNonNegative(level, 1)));
+        if (lvl >= 75) return 12;
+        if (lvl >= 50) return 10;
+        if (lvl >= 25) return 8;
         return 6;
     }
 
@@ -30,55 +50,91 @@ export class CraftingSystem {
         const recipes = this.getCraftingRecipes();
         const recipe = recipes[recipeKey];
 
-        if (!recipe) return { success: false, message: "Unknown recipe." };
+        if (!recipe) {
+            return { success: false, message: "Unknown recipe." };
+        }
 
-        // Validate Scrap Cost
-        if (inventory.scrap < recipe.scrapCost) {
+        if (!inventory || typeof inventory !== "object") {
+            return { success: false, message: "Missing inventory." };
+        }
+
+        const scrapCost = Math.max(0, toFiniteNonNegative(recipe.scrapCost, 0));
+        const currentScrap = toFiniteNonNegative(inventory.scrap, 0);
+        if (currentScrap < scrapCost) {
             return { success: false, message: "Not enough scrap." };
         }
 
-        //  Validate Ingredient Costs (if it's food or advanced gear)
-        if (recipe.ingredientsRequired) {
+        const ingredientsMap = inventory.ingredients && typeof inventory.ingredients === "object"
+            ? inventory.ingredients
+            : {};
+
+        if (recipe.ingredientsRequired && typeof recipe.ingredientsRequired === "object") {
             for (const [item, qty] of Object.entries(recipe.ingredientsRequired)) {
-                if ((inventory.ingredients[item] || 0) < qty) {
+                const requiredQty = Math.max(0, toFiniteNonNegative(qty, 0));
+                const availableQty = toFiniteNonNegative(ingredientsMap[item], 0);
+                if (availableQty < requiredQty) {
                     return { success: false, message: `Missing ingredient: ${item}` };
                 }
             }
         }
 
-        // Deduct Scrap & Ingredients
-        inventory.scrap -= recipe.scrapCost;
-        if (recipe.ingredientsRequired) {
+        inventory.scrap = Math.max(0, currentScrap - scrapCost);
+        if (recipe.ingredientsRequired && typeof recipe.ingredientsRequired === "object") {
             for (const [item, qty] of Object.entries(recipe.ingredientsRequired)) {
-                inventory.consumeIngredient(item, qty);
+                const requiredQty = Math.max(0, toFiniteNonNegative(qty, 0));
+                if (typeof inventory.consumeIngredient === "function") {
+                    inventory.consumeIngredient(item, requiredQty);
+                } else {
+                    ingredientsMap[item] = Math.max(0, toFiniteNonNegative(ingredientsMap[item], 0) - requiredQty);
+                }
             }
         }
 
-        // Handle AMMO crafting (uses BlazE & Star cooperative scaling)
         if (recipe.type === "AMMO") {
-            let blazeBonus = Math.floor(blazE.level / 10);
-            let diceSides = this.getStarDiceSides(star.level);
-            let starRoll = Math.floor(Math.random() * diceSides) + 1;
-            let starBonus = Math.floor(starRoll / 3);
-            let totalYield = recipe.baseYield + blazeBonus + starBonus;
+            const blazeLevel = resolveUnitLevel(blazE, 1);
+            const starLevel = resolveUnitLevel(star, 1);
+            const baseYield = Math.max(1, Math.floor(toFiniteNonNegative(recipe.baseYield, 1)));
 
-            // Wire into arsenal and inventory tracking
-            if (blazeArsenal && blazeArsenal[recipe.target]) {
+            const blazeBonus = Math.floor(blazeLevel / 10);
+            const diceSides = this.getStarDiceSides(starLevel);
+            const starRoll = Math.floor(Math.random() * diceSides) + 1;
+            const starBonus = Math.floor(starRoll / 3);
+            const totalYield = Math.max(1, baseYield + blazeBonus + starBonus);
+
+            if (blazeArsenal && typeof blazeArsenal === "object" && blazeArsenal[recipe.target]) {
                 blazeArsenal[recipe.target] = addReserve(blazeArsenal[recipe.target], totalYield);
             }
-            inventory.ammo[recipe.target] = (inventory.ammo[recipe.target] || 0) + totalYield;
+
+            if (!inventory.ammo || typeof inventory.ammo !== "object") {
+                inventory.ammo = {};
+            }
+            inventory.ammo[recipe.target] = toFiniteNonNegative(inventory.ammo[recipe.target], 0) + totalYield;
 
             return {
                 success: true,
                 type: "AMMO",
                 yielded: totalYield,
-                breakdown: { base: recipe.baseYield, blazeAdded: blazeBonus, diceUsed: `d${diceSides}`, starRoll, starAdded: starBonus }
+                breakdown: {
+                    base: baseYield,
+                    blazeAdded: blazeBonus,
+                    diceUsed: `d${diceSides}`,
+                    starRoll,
+                    starAdded: starBonus
+                }
             };
         }
 
-        // Handle FOOD crafting
         if (recipe.type === "FOOD") {
-            // Add cooked food item to inventory or apply effect
+            if (!Array.isArray(inventory.items)) {
+                inventory.items = [];
+            }
+            inventory.items.push({
+                id: recipeKey,
+                name: recipe.name,
+                type: "FOOD",
+                effect: recipe.effect ?? null
+            });
+
             return {
                 success: true,
                 type: "FOOD",

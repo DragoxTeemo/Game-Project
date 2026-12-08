@@ -1,63 +1,126 @@
-/**
- * Ingredient Definitions with base drop rates and inherent healing percentages.
- */
-export const Ingredients = {
-    POTATO: { name: "Potato", category: "BASE", dropRate: 0.25, baseHealing: 0.03 },
-    RICE: { name: "Rice", category: "BASE", dropRate: 0.20, baseHealing: 0.05 },
-    FISH: { name: "Fish", category: "BASE", dropRate: 0.16, baseHealing: 0.08 },
-    MEAT: { name: "Meat", category: "BASE", dropRate: 0.15, baseHealing: 0.10 },
-    MILK: { name: "Milk", category: "FLAVOR", dropRate: 0.10, baseHealing: 0.02 },
-    ONION: { name: "Onion", category: "FLAVOR", dropRate: 0.14, baseHealing: 0.01 }
-};
+function toFiniteNumber(value, fallback = 0) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    return Number.isFinite(num) ? num : fallback;
+}
 
-/**
- * Curated 2-Ingredient Recipes yielding specialized bonuses and higher healing.
- */
-export const CraftedRecipes = {
-    "POTATO_ONION": { name: "Latkes", healing: 0.06, description: "Crispy potato pancakes with onion." },
-    "POTATO_POTATO": { name: "French Fries", healing: 0.03, description: "Simple, salted potato strips." },
-    "POTATO_MILK": { name: "Mashed Potatoes", healing: 0.05, description: "Creamy comfort food." },
-    "RICE_ONION": { name: "Fried Rice", healing: 0.08, description: "Savory seasoned rice." },
-    "RICE_MEAT": { name: "Rice and Meat", healing: 0.15, description: "A hearty, protein-packed meal." },
-    "RICE_FISH": { name: "Sushi", healing: 0.13, description: "Fresh fish draped over seasoned rice." }
-};
+function roundToTwoDecimals(value) {
+    const safe = toFiniteNumber(value, 0);
+    if (safe <= 0) return 0;
+    return Math.round(safe * 100) / 100;
+}
 
 export class CookingSystem {
-    /**
-     * Attempts to cook two ingredients together.
-     * Order-independent sorting ensures "POTATO_ONION" matches "ONION_POTATO".
-     */
-    static cook(ingredientKey1, ingredient2Key) {
-        const item1 = Ingredients[ingredientKey1];
-        const item2 = Ingredients[ingredient2Key];
+    constructor(recipes = {}) {
+        this.recipes = recipes && typeof recipes === "object" ? recipes : {};
+        this.unlockedRecipes = new Set();
+    }
 
-        if (!item1 || !item2) {
-            return { success: false, message: "Invalid ingredients provided." };
+    unlockRecipe(recipeName) {
+        if (typeof recipeName !== "string" || !recipeName.trim()) {
+            return false;
         }
+        this.unlockedRecipes.add(recipeName.trim());
+        return true;
+    }
 
-        // Sort keys alphabetically to standardize pairing checks
-        const recipeKey = [ingredientKey1, ingredient2Key].sort().join("_");
-        
-        // 1. Check if a curated recipe exists
-        if (CraftedRecipes[recipeKey]) {
-            const recipe = CraftedRecipes[recipeKey];
+    hasRecipe(recipeName) {
+        if (typeof recipeName !== "string" || !recipeName.trim()) {
+            return false;
+        }
+        const key = recipeName.trim();
+        return this.unlockedRecipes.has(key) || Object.prototype.hasOwnProperty.call(this.recipes, key);
+    }
+
+    computeCombinedHealing(recipe = {}, bonusHealing = 0, multiplier = 1) {
+        const base = Math.max(0, toFiniteNumber(recipe?.baseHealing ?? recipe?.healing, 0));
+        const bonus = Math.max(0, toFiniteNumber(bonusHealing, 0));
+        const mult = Math.max(0, toFiniteNumber(multiplier, 1));
+        const rawCombined = (base + bonus) * mult;
+        return roundToTwoDecimals(rawCombined);
+    }
+
+    cook(recipeOrName, inventory = null, options = {}) {
+        const recipe = typeof recipeOrName === "string"
+            ? this.recipes[recipeOrName]
+            : recipeOrName;
+
+        if (!recipe || typeof recipe !== "object") {
             return {
-                success: true,
-                isSpecial: false,
-                name: recipe.name,
-                healingPercent: recipe.healing,
-                description: recipe.description
+                success: false,
+                reason: "invalid_recipe",
+                combinedHealing: 0,
+                item: null
             };
         }
 
-        // 2. Fallback: "Cody's Special" for unvetted or weird edge-case pairs (e.g., Milk + Onion)
-        const combinedHealing = Number((item1.baseHealing + item2.baseHealing).toFixed(2));
+        const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
+
+        if (inventory && ingredients.length > 0) {
+            for (const ing of ingredients) {
+                if (!ing) continue;
+                const itemId = typeof ing === "string" ? ing : ing.id ?? ing.itemId ?? ing.name;
+                const qty = Math.max(1, Math.floor(toFiniteNumber(typeof ing === "object" ? ing.quantity ?? ing.count : 1, 1)));
+                if (!itemId) continue;
+
+                const hasItem = typeof inventory.hasItem === "function"
+                    ? inventory.hasItem(itemId, qty)
+                    : typeof inventory.getQuantity === "function"
+                        ? inventory.getQuantity(itemId) >= qty
+                        : true;
+
+                if (!hasItem) {
+                    return {
+                        success: false,
+                        reason: "missing_ingredients",
+                        missingItem: itemId,
+                        combinedHealing: 0,
+                        item: null
+                    };
+                }
+            }
+
+            for (const ing of ingredients) {
+                if (!ing) continue;
+                const itemId = typeof ing === "string" ? ing : ing.id ?? ing.itemId ?? ing.name;
+                const qty = Math.max(1, Math.floor(toFiniteNumber(typeof ing === "object" ? ing.quantity ?? ing.count : 1, 1)));
+                if (!itemId) continue;
+
+                if (typeof inventory.removeItem === "function") {
+                    inventory.removeItem(itemId, qty);
+                } else if (typeof inventory.consumeItem === "function") {
+                    inventory.consumeItem(itemId, qty);
+                }
+            }
+        }
+
+        const combinedHealing = this.computeCombinedHealing(
+            recipe,
+            options.bonusHealing ?? 0,
+            options.multiplier ?? 1
+        );
+
+        const cookedItem = {
+            id: recipe.id ?? recipe.name ?? "cooked_meal",
+            name: recipe.name ?? "Cooked Meal",
+            type: "consumable",
+            healing: combinedHealing,
+            buff: recipe.buff ?? null
+        };
+
+        if (inventory && typeof inventory.addItem === "function") {
+            inventory.addItem(cookedItem, 1);
+        }
+
         return {
             success: true,
-            isSpecial: true,
-            name: "Cody's Special",
-               healingPercent: combinedHealing,
-            description: `An experimental mixture of ${item1.name} and ${item2.name}. Edible, but questionable.`
+            combinedHealing,
+            item: cookedItem
         };
     }
 }

@@ -1,47 +1,100 @@
 import { CHARACTER_WEAPONS, createFirearm, createBlazeArsenal } from "./weapons.js";
-import { Spells, StarSpells, EchoSpells } from "./MagicSpells.js";
+import * as MagicSpellsModule from "./MagicSpells.js";
+
+const { Spells = {}, StarSpells = null, EchoSpells = null } = MagicSpellsModule;
+
+function compactList(items) {
+    if (!Array.isArray(items)) return [];
+    return items.filter((item) => item !== null && item !== undefined);
+}
+
+function flattenSpellCollection(collection) {
+    if (!collection) return [];
+    if (Array.isArray(collection)) {
+        return compactList(collection.flat(Infinity));
+    }
+    if (typeof collection === "object") {
+        return compactList(Object.values(collection).flatMap(flattenSpellCollection));
+    }
+    return [];
+}
+
+function resolveCharacterSpells(characterKey, explicitBuckets = []) {
+    for (const bucket of explicitBuckets) {
+        const flat = flattenSpellCollection(bucket);
+        if (flat.length > 0) return flat;
+    }
+
+    const candidates = [
+        Spells?.[characterKey],
+        Spells?.[characterKey.toLowerCase()],
+        Spells?.[characterKey[0] + characterKey.slice(1).toLowerCase()]
+    ];
+
+    for (const candidate of candidates) {
+        const flat = flattenSpellCollection(candidate);
+        if (flat.length > 0) return flat;
+    }
+
+    return [];
+}
 
 export function buildLoadout(arsenal = createBlazeArsenal()) {
-    const flattenSpells = spellObj => Object.values(spellObj).flat();
-    const flattenMultiCategory = dictionary => Object.values(dictionary).flatMap(flattenSpells);
+    const safeArsenal = arsenal && typeof arsenal === "object" ? arsenal : createBlazeArsenal();
+
+    const echoLoadout = {
+        weapons: compactList([
+            CHARACTER_WEAPONS.ECHO_HAMMER,
+            CHARACTER_WEAPONS.ECHO_BLADE,
+            CHARACTER_WEAPONS.ECHO_FLOW,
+            CHARACTER_WEAPONS.ECHO_SPEED,
+            createFirearm("ECHO_RANGE") // Echo Range Form weapon
+        ]),
+        spells: resolveCharacterSpells("ECHO", [EchoSpells, Spells.ECHO])
+    };
+
+    const aceLoadout = {
+        weapons: compactList([CHARACTER_WEAPONS.ACE]),
+        spells: resolveCharacterSpells("ACE", [Spells.ACE])
+    };
+
+    const blazeLoadout = {
+        weapons: compactList([
+            safeArsenal.PISTOL ?? createFirearm("PISTOL"),
+            safeArsenal.SHOTGUN ?? createFirearm("SHOTGUN"),
+            safeArsenal.RIFLE ?? createFirearm("RIFLE")
+        ]),
+        spells: resolveCharacterSpells("BLAZE", [Spells.BLAZE])
+    };
+
+    const roseLoadout = {
+        weapons: compactList([CHARACTER_WEAPONS.ROSE]),
+        spells: resolveCharacterSpells("ROSE", [Spells.ROSE])
+    };
+
+    const strikeLoadout = {
+        weapons: compactList([CHARACTER_WEAPONS.STRIKE]),
+        spells: resolveCharacterSpells("STRIKE", [Spells.STRIKE])
+    };
+
+    const starLoadout = {
+        weapons: compactList([
+            CHARACTER_WEAPONS.STAR_DRAGON_CLAW,
+            CHARACTER_WEAPONS.STAR_UNI_LANCE,
+            CHARACTER_WEAPONS.STAR_FEATHER_SWORD,
+            CHARACTER_WEAPONS.STAR_ROYAL_SCEPTER,
+            createFirearm("STAR_PIXIE") // Star Pixie Form weapon (Star Phoenix uses spells only)
+        ]),
+        spells: resolveCharacterSpells("STAR", [StarSpells, Spells.STAR])
+    };
 
     return {
-        ECHO: {
-            weapons: [
-                CHARACTER_WEAPONS.ECHO_HAMMER,
-                CHARACTER_WEAPONS.ECHO_BLADE,
-                CHARACTER_WEAPONS.ECHO_FLOW,
-                CHARACTER_WEAPONS.ECHO_SPEED,
-                createFirearm("ECHO_PISTOL") // Echo Range Form weapon
-            ],   
-            spells: flattenMultiCategory(EchoSpells)
-        },
-        Ace: {
-            weapons: [CHARACTER_WEAPONS.ACE],
-            spells: flattenSpells(Spells.ACE)
-        },
-        BLAZE: { 
-            weapons: [arsenal.PISTOL, arsenal.SHOTGUN, arsenal.RIFLE], 
-            spells: flattenSpells(Spells.BLAZE) 
-        },
-        ROSE: { 
-            weapons: [CHARACTER_WEAPONS.ROSE],   
-            spells: flattenSpells(Spells.ROSE) 
-        },
-        STRIKE: { 
-            weapons: [CHARACTER_WEAPONS.STRIKE], 
-            spells: flattenSpells(Spells.STRIKE) 
-        },
-        STAR: { 
-            weapons: [
-                CHARACTER_WEAPONS.STAR_DRAGON,
-                CHARACTER_WEAPONS.STAR_UNICORN,
-                CHARACTER_WEAPONS.STAR_PEACOCK,
-                CHARACTER_WEAPONS.STAR_PRINCESS,
-                createFirearm("STAR_PIXIE_GUN") // Star Pixie Form weapon
-                // Star Phoenix has no physical weapon, only Phoenix Spells
-            ],   
-            spells: flattenMultiCategory(StarSpells) 
-        }
+        ECHO: echoLoadout,
+        ACE: aceLoadout,
+        Ace: aceLoadout,
+        BLAZE: blazeLoadout,
+        ROSE: roseLoadout,
+        STRIKE: strikeLoadout,
+        STAR: starLoadout
     };
 }
