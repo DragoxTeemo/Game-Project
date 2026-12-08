@@ -1,4 +1,5 @@
-import {Elements} from "./elements";
+import { Elements } from "./Elements.js";
+import { FoeAI } from "./FoeAI.js";
 
 //Placeholder names
 export const FoeArchetypes = {
@@ -17,7 +18,7 @@ export const FoeTiers = {
 };
 
 export const MasterFoeRegistry = {
-    [FoeArchetypes.AIRBORNE]: {
+    [FoeArchetypes.VIRION]: {
         baseStats: { hp: 1.0, str: 1.0, def: 1.0, mag: 1.0, wrd: 1.0, spd: 1.0 },
         tiers: {
             [FoeTiers.RED]:    { cost: 1, minLevel: 1,  xpMin: 45,   xpMax: 140,  tierMult: 1.0, profile: {weak: [Elements.FIRE.name, Elements.LIGHTNING.name], resist: [], immune: []} },
@@ -26,7 +27,7 @@ export const MasterFoeRegistry = {
             [FoeTiers.SILVER]: { cost: 7, minLevel: 42, xpMin: 1200, xpMax: 2500, tierMult: 2.00, profile: {weak: [Elements.LIGHT.name], resist: [], immune: [Elements.SHADOW.name, Elements.FIRE.name]} }
         }
     },
-    [FoeArchetypes.VIRION]: {
+    [FoeArchetypes.CYTOPATH]: {
         baseStats: { hp: 1.1, str: 1.1, def: 0.8, mag: 1.2, wrd: 0.8, spd: 1.3 },
         tiers: {
             [FoeTiers.RED]:    { cost: 2, minLevel: 2,  xpMin: 75,   xpMax: 160,  tierMult: 1.0, profile: {weak: [Elements.LIGHTNING.name, Elements.WIND.name], resist: [], immune: []} },
@@ -35,7 +36,7 @@ export const MasterFoeRegistry = {
             [FoeTiers.SILVER]: { cost: 8, minLevel: 46, xpMin: 1500, xpMax: 3000, tierMult: 2.00, profile: {weak: [Elements.SHADOW.name], resist: [], immune: [Elements.LIGHTNING.name, Elements.FIRE.name]} }
         }
     },
-    [FoeArchetypes.CYTOPATH]: {
+    [FoeArchetypes.AIRBORNE]: {
         baseStats: { hp: 1.2, str: 1.3, def: 1.1, mag: 0.8, wrd: 1.1, spd: 0.6 },
         tiers: {
             [FoeTiers.RED]:    { cost: 3, minLevel: 4,  xpMin: 110,  xpMax: 210,  tierMult: 1.0, profile: {weak: [Elements.ICE.name, Elements.WIND.name], resist: [], immune: []} },
@@ -45,16 +46,27 @@ export const MasterFoeRegistry = {
         }
     }
 };
+export const FoeMainRoles = {
+    AGGRESSIVE: "Aggressive", //Focus on killing weak and vulnerable targets
+    PROTECTION: "Protectors", //Taunts or shields allies
+    TACTICIAN: "Tacticians" // Focuses on elemental exploitation and status effects
+    
+};
+// Add role to MasterFoeRegistry definition
+MasterFoeRegistry[FoeArchetypes.VIRION].role = FoeMainRoles.AGGRESSIVE;
+MasterFoeRegistry[FoeArchetypes.CYTOPATH].role = FoeMainRoles.PROTECTION;
+MasterFoeRegistry[FoeArchetypes.AIRBORNE].role = FoeMainRoles.TACTICIAN;
+
 
 export class Virus {
     constructor(title, archetype, tier, groupLevel) {
         this.title = title;
         this.archetype = archetype; // Uses FoeArchetypes
         this.tier = tier;           // Uses FoeTiers
+        this.ai = new FoeAI(archetype);
         this.level = this.calculateScaledLevel(groupLevel, tier);
 
-        this.isImmuneToMud = (this.archetype === FoeArchetypes.LIZALFOS);
-        this.villainMana = villainMana; // Optional reference to mana pool system
+        this.isImmuneToMud = (this.archetype === FoeArchetypes.AIRBORNE);
 
         this.applyArchetypeScaling();
         this.applyElementalProfile();
@@ -72,7 +84,7 @@ export class Virus {
     }
 
     applyArchetypeScaling() {
-        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.BOKOBOLIN];
+        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.VIRION];
         const tierData = entry.tiers[this.tier] || entry.tiers[FoeTiers.RED];
         let mod = entry.baseStats;
         let tierMult = tierData.tierMult;
@@ -88,15 +100,14 @@ export class Virus {
 
         this.isDefeated = false;
     }
-    
     calculateStaticXpReward() {
-        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.BOKOBOLIN]; 
+        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.VIRION]; //Fall back
         const tierData = entry.tiers[this.tier] || entry.tiers[FoeTiers.RED];
 
         const archetypeMultipliers = {
-            [FoeArchetypes.VIRIONS]: 1.0,
-            [FoeArchetypes.CYTOPATHS]:  1.2,
-            [FoeArchetypes.AIRBORNES]:    1.5
+            [FoeArchetypes.VIRION]: 1.0,
+            [FoeArchetypes.CYTOPATH]: 1.2,
+            [FoeArchetypes.AIRBORNE]: 1.5
         };
 
         let multiplier = archetypeMultipliers[this.archetype] || 1.0;
@@ -105,7 +116,7 @@ export class Virus {
     }
 
     applyElementalProfile() {
-        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.BOKOBOLIN];
+        const entry = MasterFoeRegistry[this.archetype] || MasterFoeRegistry[FoeArchetypes.VIRION];
         const tierData = entry.tiers[this.tier] || entry.tiers[FoeTiers.RED];
 
         this.weaknesses = tierData.profile.weak;
@@ -125,29 +136,45 @@ export class Virus {
         }
         return {type: "NORMAL", multiplier: 1.0, message: ""};
     }
+
+    getCombatSummary() {
+        return {
+            title: this.title,
+            archetype: this.archetype,
+            difficulty: this.tier,
+            level: this.level,
+            durability: {
+                currentHP: this.hp,
+                maxHP: this.maxHP,
+                percentage: Math.floor((this.hp / this.maxHP) * 100)
+            },
+            weaknesses: [...this.weaknesses],
+            resistances: [...this.resistances],
+            immunities: [...this.immunities]
+        };
+    }
+
     chooseAction (party, allies, availableActions) {
+        const livingTargets = Array.isArray(party)
+            ? party.filter(target => target && target.hp > 0 && !target.isDefeated)
+            : [];
+        if (!this.ai.canTakeTurn()) {
+            return { action: null, target: null };
+        }
+
+        const visibleTargets = this.ai.getVisibleTargets(this, livingTargets);
+        const targets = this.ai.getAttackableTargets(this, visibleTargets);
+        const attacks = Array.isArray(availableActions)
+            ? availableActions.filter(action => action?.action && action.action.type !== "HEAL")
+            : [];
+
         // Placeholder logic for choosing an action
         let bestAction = null;
         let bestScore = -Infinity;
         let bestTarget = null;
 
-        // Filter out downed or defeated heroes so foes don't target dead targets or execute them
-        const validTargets = party.filter(p => p.hp > 0 && !p.isDefeated);
-        if (validTargets.length === 0) return { action: null, target: null };
-
-        // Filter actions by mana affordability if a mana system is provided
-        const affordableActions = availableActions.filter(action => {
-            const cost = action.magicCost ?? action.baseCost ?? 0;
-            if (this.villainMana && typeof this.villainMana.canAfford === "function") {
-                return this.villainMana.canAfford(cost);
-            }
-            return true;
-        });
-
-        const actionsToConsider = affordableActions.length > 0 ? affordableActions : availableActions;
-
-        for (let action of actionsToConsider) {
-            for (let target of validTargets) {
+        for (let action of attacks) {
+            for (let target of targets) {
                 let score = this.evaluateActionScore(action, target, party, allies);
                 if (score > bestScore) {
                     bestScore = score;
@@ -157,41 +184,42 @@ export class Virus {
             }
         }
 
-        return { action: bestAction, target: bestTarget };
+        return {action: bestAction, target: bestTarget};
     }
 
-    evaluateActionStore(action, target, party, allies) {
-        // Alias support for wrapped vs direct action structures
-        const actionObj = action.action || action;
-        let score = actionObj.power ?? actionObj.basePower ?? 0;
+    evaluateActionScore(action, target, party, allies) {
+        // Placeholder scoring logic
+        let score = action.action.baseDamage || action.action.power || 0;
 
-        // Target Health Exploitation (Execute low-HP heroes)
-        let targetMaxHp = target.maxHp ?? target.maxHP ?? 1;
-        const targetHpPercentage = target.hp / targetMaxHp;
+        //Target Health Exploitation (Execute low-HP heroes)
+        const targetMaxHp = target.maxHp || target.maxHP;
+        const targetHpPercentage = targetMaxHp ? target.hp / targetMaxHp : 1;
         if (targetHpPercentage < 0.3) {
             score += 30; // Prioritize low HP targets
         }
-        
-        // Elemental Exploitation
-        const element = actionObj.element || action.elements;
-        if (element) {
-            if (target.weaknesses?.includes(element)) {
+        //Elemental Exploitation
+        if (action.elements) {
+            if (target.weaknesses?.includes(action.elements)) {
                 score += 20; // Bonus for exploiting weakness
             }
-            if (target.resistances?.includes(element)) {
+            if (target.resistances?.includes(action.elements)) {
                 score -= 10; // Penalty for resistance
             }
-            if (target.immunities?.includes(element)) {
+            if (target.immunities?.includes(action.elements)) {
                 score -= 50; // Heavy penalty for immunity
             }
+
         }
         
         //Archetype persona adjustments
-        if (this.archetype === FoeArchetypes.LIZALFOS && target.isBackline && action.action.type === "RANGED") {
-            score += 20; // LIZALFOS favor ranged attacks
+        if (this.archetype === FoeArchetypes.VIRION && target.isBackline && action.action.type === "RANGED") {
+            score += 20; // Virions favor ranged attacks
         }
-        if (this.archetype === FoeArchetypes.MOBLIN && target.isPrimaryDamageDealer && action.action.type === "MAGIC") {
-            score += 20; // MOBLINs favor magic attacks
+        if (this.archetype === FoeArchetypes.CYTOPATH && target.isPrimaryDamageDealer && action.action.type === "MELEE") {
+            score += 20; // Cytopaths favor melee attacks
+        }
+        if (this.archetype === FoeArchetypes.AIRBORNE && target.isPrimaryDamageDealer && action.action.type === "MAGIC") {
+            score += 20; // Airbornes favor magic attacks
         }
 
         //Low Health Self-Preservation
@@ -200,12 +228,9 @@ export class Virus {
             score += 50; // Prioritize healing when low HP
         }
 
-        //Add slight random variance so that AI isn't 100% deterministic
+    //Add slight random variance so that AI isn't 100% deterministic
         score += Math.floor(Math.random() * 10) - 5; // Random variance between -5 and +4
         return score;
-    }
-
-    evaluateActionScore(action, target, party, allies) {
-        return this.evaluateActionStore(action, target, party, allies);
+    
     }
 }
