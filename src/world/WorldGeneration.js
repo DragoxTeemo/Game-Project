@@ -1,6 +1,15 @@
 import { createNoise2D } from 'https://cdn.jsdelivr.net/npm/simplex-noise@4.0.1/+esm';
+import { createGameplaySession } from "./Gameplay.js";
 
 const noise2D = createNoise2D();
+
+const canvas = document.getElementById('mapCanvas');
+const ctx = canvas.getContext('2d');
+const statusText = document.getElementById('statusText');
+const macroBtn = document.getElementById('macroBtn');
+const microBtn = document.getElementById('microBtn');
+
+let noiseSeedOffset = Math.random() * 1000;
 
 // 1. MICRO MAP GENERATION
 export function generateMicroMap(width, height, seedOffset = null) {
@@ -70,12 +79,16 @@ export function generateMicroMap(width, height, seedOffset = null) {
         }
     }
 
-    return injectColumns(grid, safeW, safeH);
+    return carveGuaranteedPathways(injectColumns(grid, safeW, safeH), safeW, safeH);
 }
 
-export function drawMicroMapVisual(grid, canvas, ctx) {
-    if (!canvas || !ctx || !Array.isArray(grid) || grid.length === 0) return;
-    const tileSize = canvas.width / grid.length;
+export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = canvas, targetCtx = ctx) {
+    if (!targetCanvas || !targetCtx || !Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
+        return;
+    }
+
+    const tileWidth = targetCanvas.width / grid.length;
+    const tileHeight = targetCanvas.height / grid[0].length;
     const colors = {
         floor: "#918c82",
         mud: "#8b5a2b",
@@ -83,17 +96,38 @@ export function drawMicroMapVisual(grid, canvas, ctx) {
         column: "#65788e",
         natural_wall: "#333333"
     };
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
 
     for (let x = 0; x < grid.length; x++) {
         if (!Array.isArray(grid[x])) continue;
         for (let y = 0; y < grid[x].length; y++) {
             const tile = grid[x][y] || { type: "floor" };
-            ctx.fillStyle = colors[tile.type] || "#000000";
-            ctx.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
-            ctx.strokeStyle = "#222";
-            ctx.strokeRect(x * tileSize, y * tileSize, tileSize, tileSize);
+            targetCtx.fillStyle = colors[tile.type] || "#000000";
+            targetCtx.fillRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
+            targetCtx.strokeStyle = "#222";
+            targetCtx.strokeRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
         }
+    }
+
+    const players = Array.isArray(playerPosition)
+        ? playerPosition
+        : playerPosition ? [{ position: playerPosition, isActive: true }] : [];
+
+    if (players.length > 0) {
+        const radius = Math.max(4, Math.min(tileWidth, tileHeight) * 0.3);
+        const playerColors = ["#00a8e8", "#e63946", "#2a9d8f", "#f4a261", "#9b5de5", "#f1c40f"];
+        players.forEach((player, index) => {
+            const position = player.position || player;
+            if (!position || typeof position.x !== "number" || typeof position.y !== "number") return;
+            targetCtx.fillStyle = playerColors[index % playerColors.length];
+            targetCtx.strokeStyle = player.isActive ? "#fff" : "#222";
+            targetCtx.lineWidth = player.isActive ? 3 : 1;
+            targetCtx.beginPath();
+            targetCtx.arc(position.x, position.y, radius, 0, Math.PI * 2);
+            targetCtx.fill();
+            targetCtx.stroke();
+        });
     }
 }
 
@@ -245,6 +279,91 @@ export function generateValidatedMacroMap(groupLevel = 1, maxAttempts = 120) {
     return { success: true, validated: valid, allNodes: finalNodes, groupLevel: safeLevel };
 }
 
+export function connectMicroMapToGameplay(
+    controller,
+    grid,
+    {
+        tileWidth = canvas.width / grid.length,
+        tileHeight = canvas.height / grid[0].length,
+        collisionRadius = Math.min(tileWidth, tileHeight) * 0.2
+    } = {}
+) {
+    if (!controller || !Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
+        throw new TypeError("A gameplay controller and non-empty micro map are required.");
+    }
+
+    const width = grid.length * tileWidth;
+    const height = grid[0].length * tileHeight;
+    controller.bounds = { width, height };
+    controller.canMove = ({ x, y }) => {
+        const minX = Math.floor((x - collisionRadius) / tileWidth);
+        const maxX = Math.floor((x + collisionRadius) / tileWidth);
+        const minY = Math.floor((y - collisionRadius) / tileHeight);
+        const maxY = Math.floor((y + collisionRadius) / tileHeight);
+
+        for (let tileX = minX; tileX <= maxX; tileX++) {
+            for (let tileY = minY; tileY <= maxY; tileY++) {
+                const tile = grid[tileX]?.[tileY];
+                if (!tile || tile.isIndestructible || ["scrap", "column", "natural_wall"].includes(tile.type)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    const previousOnMove = controller.onMove;
+    controller.onMove = (position, player) => {
+        const party = controller.director?.party;
+        const positions = party?.length
+            ? party.map(member => ({ position: member.position, isActive: member === player }))
+            : position;
+        drawMicroMapVisual(grid, positions);
+        previousOnMove?.(position, player);
+    };
+    drawMicroMapVisual(grid, controller.position);
+    return controller;
+}
+
+export function createMicroMapGameplaySession(
+    riderKeys,
+    grid,
+    {
+        tileWidth = canvas.width / grid.length,
+        tileHeight = canvas.height / grid[0].length,
+        collisionRadius,
+        controllerOptions = {}
+    } = {}
+) {
+    const startPosition = controllerOptions.startPosition || {
+        x: (grid.length * tileWidth) / 2,
+        y: (grid[0].length * tileHeight) / 2
+    };
+    const session = createGameplaySession(riderKeys, { ...controllerOptions, startPosition });
+    const formationOffsets = [
+        { x: 0, y: 0 },
+        { x: -1, y: 0 },
+        { x: 1, y: 0 },
+        { x: -2, y: 0 },
+        { x: 2, y: 0 },
+        { x: 0, y: -1 }
+    ];
+    session.director.party.forEach((member, index) => {
+        const offset = formationOffsets[index] || { x: 0, y: 0 };
+        member.position = {
+            x: startPosition.x + offset.x * tileWidth,
+            y: startPosition.y + offset.y * tileHeight
+        };
+    });
+    session.controller.position = { ...session.controller.player.position };
+    connectMicroMapToGameplay(session.controller, grid, { tileWidth, tileHeight, collisionRadius });
+    drawMicroMapVisual(grid, session.director.party.map((member, index) => ({
+        position: member.position,
+        isActive: index === 0
+    })));
+    return session;
+}
+
 function assignCampfiresToMacroMap(allNodes, roomCount) {
     const targetCampfires = roomCount >= 16 ? 3 : roomCount >= 10 ? 2 : roomCount >= 8 ? 1 : 0;
     if (targetCampfires === 0) return;
@@ -277,8 +396,7 @@ function assignCampfiresToMacroMap(allNodes, roomCount) {
     }
 }
 
-export function drawMacroMapVisual(macroData, canvas, ctx) {
-    if (!canvas || !ctx) return;
+export function drawMacroMapVisual(macroData) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (!macroData || !macroData.allNodes || typeof macroData.allNodes.values !== "function") return;
 
@@ -428,3 +546,76 @@ export function injectColumns(grid, width, height, minSpacing = 4, rarityChance 
 
     return grid;
 }
+
+function carveGuaranteedPathways(grid, width, height) {
+    if (!Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
+        return grid;
+    }
+
+    const safeW = Math.min(width, grid.length);
+    const safeH = Math.min(height, grid[0].length);
+    const centerX = Math.floor(safeW / 2);
+    const centerY = Math.floor(safeH / 2);
+
+    for (let x = 0; x < safeW; x++) {
+        grid[x][centerY] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+    for (let y = 0; y < safeH; y++) {
+        grid[centerX][y] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+
+    return grid;
+}
+
+// UI Event binding
+let activeGameplaySession = null;
+let activeCharacterSwitchHandler = null;
+
+macroBtn.addEventListener('click', () => {
+    statusText.textContent = "Generating Macro Map...";
+    let macroData = generateValidatedMacroMap(Math.floor(Math.random() * 10) + 1);
+    drawMacroMapVisual(macroData);
+    statusText.textContent = `Macro Map Generated (Valid: ${macroData.success})`;
+});
+
+microBtn.addEventListener('click', () => {
+    statusText.textContent = "Generating Micro Map...";
+    let microGrid = generateMicroMap(15, 15);
+    if (activeCharacterSwitchHandler) {
+        window.removeEventListener("keydown", activeCharacterSwitchHandler);
+        activeCharacterSwitchHandler = null;
+    }
+    activeGameplaySession?.controller.detach();
+    activeGameplaySession = createMicroMapGameplaySession(
+        ["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"],
+        microGrid
+    );
+    const { controller, director } = activeGameplaySession;
+    controller.attach();
+    activeCharacterSwitchHandler = event => {
+        const characterIndex = Number(event.key) - 1;
+        const character = director.party[characterIndex];
+        if (!character) {
+            return;
+        }
+
+        controller.movementInput.clear();
+        controller.player = character;
+        controller.position = { ...character.position };
+        drawMicroMapVisual(microGrid, director.party.map(member => ({
+            position: member.position,
+            isActive: member === character
+        })));
+        statusText.textContent = `${character.codename} active - 1-6 select | WASD move | E interact`;
+    };
+    window.addEventListener("keydown", activeCharacterSwitchHandler);
+    statusText.textContent = "Six riders ready - 1-6 select | WASD move | E interact";
+});
+
+// Initial micro render on script load
+let initialMicro = generateMicroMap(15, 15);
+drawMicroMapVisual(initialMicro);
+
+// Initial macro render
+let initialMacroData = generateValidatedMacroMap(1);
+drawMacroMapVisual(initialMacroData);
