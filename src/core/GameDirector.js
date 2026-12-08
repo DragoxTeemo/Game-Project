@@ -1,226 +1,328 @@
-import { MaskedRiderRegistry } from "./riderConfig";
-import { MaskedRider } from "./MaskedRider";
-import { EncounterDirector, calculateGroupAverageLevel, distributeAdjustedEXP } from "./EncounterDirector";
-import { SharedManaPool } from "./manaSystem";
-import { executeWeaponAttack } from "./weaponExecutionEngine";
-import { executeSpellCast } from "./spellExecutionEngine";
-import { getFoeAvailableActions } from "./foeSpells";
-
-
+import { MaskedRiderRegistry } from "../data/riderConfig.js";
+import { MaskedRider } from "../entities/MaskedRider.js";
+import { EncounterDirector, calculateGroupAverageLevel, distributeAdjustedEXP } from "./EncounterDirector.js";
+import { SharedManaPool } from "./ManaSystem.js";
+import { executeWeaponAttack } from "../combat/weaponExecutionEngine.js";
+import { executeSpellCast } from "../combat/SpellExecutionEngine.js";
+import { executeFirearmAction, executeBasicAttack } from "../combat/FirearmEngine.js";
+import { getFoeBasicActions } from "../data/foeConfig.js";
+import { getReachableTiles, unitMovePoints } from "../combat/Pathfinding.js";
+import { createOpenGrid, placeUnits } from "../combat/Placement.js";
+import { isAlive } from "../data/UnitState.js";
+import { PlayerInputManager } from "../combat/PlayerInputManager.js";
 
 export class GameDirector {
     constructor() {
         this.party = [];
+        this.benchedParty = [];
         this.activeEnemies = [];
+        this.activeRoomNode = null;
+        this.grid = null;
         this.heroMana = new SharedManaPool(20, 100);
         this.villainMana = new SharedManaPool(20, 100);
-        this.currentRound = 0; 
+        this.currentRound = 0;
         this.turnQueue = [];
-        this.combatEnded = false; 
-        this.currentGroupLevel = 1; 
-        this.gameState = "MAP_EXPLORATION"; // MAP_EXPLORATION, COMBAT, CUTSCENE
+        this.combatEnded = false;
+        this.currentGroupLevel = 1;
+        this.gameState = "MAP_EXPLORATION"; // MAP_EXPLORATION, COMBAT, CUTSCENE, FINISHER
+        this.rescueTimerId = null;
+        this.finisherTimerId = null;
+        this.transitionToken = 0;
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
+        this.inputManager = new PlayerInputManager();
+    }
+
+    clearLifecycleTimers() {
+        if (this.rescueTimerId !== null) {
+            clearTimeout(this.rescueTimerId);
+            this.rescueTimerId = null;
+        }
+        if (this.finisherTimerId !== null) {
+            clearTimeout(this.finisherTimerId);
+            this.finisherTimerId = null;
+        }
     }
 
     initializeParty(riderKeys) {
-        this.party = riderKeys.map(key => {
-            let registryData = MaskedRiderRegistry[key];
-            let rider = new MaskedRider(key, registryData);
-            rider.faction = "hero"; // buildTurnQueue's tie-break and by the dispatcher
+        this.party = (Array.isArray(riderKeys) ? riderKeys : []).map(key => {
+            const rider = new MaskedRider(key, MaskedRiderRegistry[key]);
+            rider.faction = "hero";
+            rider.x = 0;
+            rider.y = 0;
             return rider;
         });
-        
-        // Ensure group level is calculated right after party creation
         this.updateGroupLevel();
-        console.log("Party successfully initialized:", this.party.map(p => p.codename), `(Group Level: ${this.currentGroupLevel})`);
     }
 
     updateGroupLevel() {
         this.currentGroupLevel = calculateGroupAverageLevel(this.party);
     }
 
-    transitionToCombat(roomNode) {
+    // grid: a micro map from the world generator (grid[x][y]); falls back to roomNode dimensions or open 15x15
+    transitionToCombat(roomNode = null, grid = null) {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
+        this.activeRoomNode = roomNode && typeof roomNode === "object" ? roomNode : null;
         this.gameState = "COMBAT";
         this.currentRound = 0;
-        this.combatEnded = false; 
+        this.combatEnded = false;
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
+
         this.heroMana.reset();
         this.villainMana.reset();
         this.updateGroupLevel();
-        this.activeEnemies = EncounterDirector.generateRoomEncounter(this.currentGroupLevel);
-        this.activeEnemies.forEach(enemy => {enemy.faction = "villain"});
-        this.advanceRound();
 
-        console.log(`Combat initiated! Group Level: ${this.currentGroupLevel}`, this.activeEnemies.map(e => `${e.tier} ${e.archetype} (Lvl ${e.level})`));
+        const width = Number.isFinite(this.activeRoomNode?.width) ? Math.max(4, this.activeRoomNode.width) : 15;
+        const height = Number.isFinite(this.activeRoomNode?.height) ? Math.max(4, this.activeRoomNode.height) : 15;
+        this.grid = grid ?? this.activeRoomNode?.grid ?? createOpenGrid(width, height);
+
+        const generated = EncounterDirector.generateRoomEncounter(this.currentGroupLevel, this.activeRoomNode);
+        this.activeEnemies = Array.isArray(generated)
+            ? generated
+            : Array.isArray(generated?.enemies)
+                ? generated.enemies
+                : [];
+
+        this.activeEnemies.forEach(e => { e.faction = "villain"; });
+        placeUnits(this.grid, this.party, this.activeEnemies);
+
+        if (token === this.transitionToken) {
+            this.advanceRound();
+        }
     }
 
     advanceRound() {
         this.currentRound++;
-        let heroTotal = this.heroMana.advanceRound();
-        let villainTotal = this.villainMana.advanceRound();
+        this.heroMana.advanceRound();
+        this.villainMana.advanceRound();
         this.turnQueue = this.buildTurnQueue();
-        console.log(`Round ${this.currentRound} - Hero Mana: ${heroTotal}/${this.heroMana.cap} | Villain Mana: ${villainTotal}/${this.villainMana.cap}`);
-        console.log(`Turn order:`, this.turnQueue.map(u => `${u.codename || u.title} (SPD ${u.speed})`));
     }
 
-    // Strict Speed-based turn order: every conscious combatant from both sides acts once per round, 
+    // Strict Speed-based turn order: every conscious combatant from both sides acts once per round,
     // highest speed first. On a tied speed, hero always goes before villain.
     buildTurnQueue() {
-        let combatants = [...this.party, ...this.activeEnemies].filter(unit => !unit.isDefeated && unit.hp > 0);
-        return combatants.sort((a, b) => {
-            let speedDiff = (b.speed || 0) - (a.speed || 0);
-            if (speedDiff !== 0) return speedDiff;
-            if (a.faction === b.faction) return 0;
-            return a.faction === "hero" ? -1 : 1;
+        return [...this.party, ...this.activeEnemies].filter(isAlive).sort((a, b) => {
+            const d = (b.speed || 0) - (a.speed || 0);
+            if (d !== 0) return d;
+            return a.faction === b.faction ? 0 : a.faction === "hero" ? -1 : 1;
         });
     }
 
     getNextActor() {
-        // Skip units that were killed or defeated earlier in the current round
-        while (this.turnQueue.length > 0) {
-            let actor = this.turnQueue.shift();
-            if (actor && actor.hp > 0 && !actor.isDefeated) {
-                return actor;
-            }
+        while (this.turnQueue.length) {
+            const a = this.turnQueue.shift();
+            if (isAlive(a)) return a;
         }
         return null;
     }
 
-    processNextTurn() {
-        if (this.combatEnded) return null;
- 
-        let actor = this.getNextActor();
+    async processNextTurn() {
+        if (this.combatEnded || this.gameState !== "COMBAT" || this.awaitingHeroInput) {
+            return null;
+        }
+
+        let actor = this.pendingActor && isAlive(this.pendingActor)
+            ? this.pendingActor
+            : this.getNextActor();
+        this.pendingActor = null;
+
         if (!actor) {
             this.advanceRound();
             actor = this.getNextActor();
         }
         if (!actor) return null;
- 
-        this.dispatchActorTurn(actor);
- 
-        // Check party defeat state first and make it mutually exclusive with enemy defeat / finisher
-        let partyDown = this.checkPartyDefeatState();
-        if (partyDown) {
-            this.combatEnded = true;
+
+        const completed = await this.dispatchActorTurn(actor);
+        if (!completed) {
             return actor;
         }
 
-        let enemiesDown = this.checkEnemyDefeatState();
-        if (enemiesDown) {
+        if (this.checkPartyDefeatState()) {
+            this.combatEnded = true;
+            return actor;
+        }
+        if (this.checkEnemyDefeatState()) {
             this.combatEnded = true;
         }
- 
         return actor;
     }
 
-    // Branches on actor.faction. Heroes pull from a queued player choice (stubbed - no
-    // input system exists yet); villains call Virus.chooseAction directly against the
-    // spells available to their archetype. Either path routes into resolveAction() with
-    // the correct shared mana pool for that side.
-    dispatchActorTurn(actor) {
-        let manaPool = actor.faction === "hero" ? this.heroMana : this.villainMana;
+    // Move only to a tile inside the unit's budget; prevents UI or AI from teleporting.
+    moveUnit(unit, dest) {
+        if (!dest || !this.grid) return false;
+        const units = [...this.party, ...this.activeEnemies].filter(isAlive);
+        const ok = getReachableTiles(this.grid, unit, unitMovePoints(unit), units, unit)
+            .some(t => t.x === dest.x && t.y === dest.y);
+        if (ok) {
+            unit.x = dest.x;
+            unit.y = dest.y;
+        }
+        return ok;
+    }
+
+    async dispatchActorTurn(actor) {
         if (actor.faction === "hero") {
-            let queuedAction = this.getQueuePlayerAction(actor);
-            if (!queuedAction) {
-                console.log(`${actor.codename} is waiting on a player action (input handler not yet wired up).`);
-                return;
-            }
-            this.resolveAction(actor, queuedAction.item, queuedAction.target, manaPool, queuedAction.targetPool);
-        } else {
-            let availableActions = getFoeAvailableActions(actor.archetype);
-            let choice = actor.chooseAction(this.party, this.activeEnemies, availableActions);
-            if (!choice || !choice.action) {
-                console.log(`${actor.title} has no valid action this turn.`);
-                return;
+            let q = this.getQueuePlayerAction(actor);
+            if (!q) {
+                this.pendingActor = actor;
+                this.awaitingHeroInput = true;
+                try {
+                    const ui = typeof window !== "undefined" ? window.uiController : null;
+                    if (ui && typeof ui.promptPlayerAction === "function") {
+                        const uiResult = await ui.promptPlayerAction(actor, this.grid, this.activeEnemies);
+                        q = this.getQueuePlayerAction(actor) ?? uiResult ?? null;
+                    }
+                } finally {
+                    this.awaitingHeroInput = false;
+                }
             }
 
-            let spell = choice.action.action;
-            this.resolveAction(actor, spell, choice.target, manaPool, this.party);
+            if (!q) {
+                // Keep actor pending so the next turn tick resumes this hero instead of skipping them.
+                this.pendingActor = actor;
+                return false;
+            }
+
+            this.pendingActor = null;
+            if (q.moveTo) this.moveUnit(actor, q.moveTo);
+            if (q.item) {
+                this.resolveAction(actor, q.item, q.target, this.heroMana, this.activeEnemies, q);
+            }
+            return true;
         }
-    }
-    
-    // PLACEHOLDER: no player input system exists yet. Should eventually return
-    // { item, target, targetPool } sourced from a UI-queued choice for this hero.
-    // Returns null until that's built, which is why hero turns currently no-op.
 
+        // Villain / AI turn (supports Virus.takeTurn and safe fallback for MaskedRider enemies)
+        const availableActions = getFoeBasicActions(actor.archetype);
+        const plan = typeof actor.takeTurn === "function"
+            ? actor.takeTurn({
+                grid: this.grid,
+                party: this.party,
+                allies: this.activeEnemies,
+                availableActions,
+                manaPool: this.villainMana
+            })
+            : this.buildFallbackUnitPlan(actor, availableActions);
+
+        if (plan?.moveTo) {
+            this.moveUnit(actor, plan.moveTo);
+        }
+        if (plan?.action) {
+            this.resolveAction(actor, plan.action, plan.target, this.villainMana, this.party, {});
+        }
+        return true;
+    }
+
+    buildFallbackUnitPlan(actor, availableActions = []) {
+        const livingHeroes = this.party.filter(isAlive);
+        if (!livingHeroes.length) return { moveTo: null, action: null, target: null };
+
+        const target = livingHeroes.reduce((closest, candidate) => {
+            const distCandidate = Math.hypot((candidate.x ?? 0) - (actor.x ?? 0), (candidate.y ?? 0) - (actor.y ?? 0));
+            const distClosest = Math.hypot((closest.x ?? 0) - (actor.x ?? 0), (closest.y ?? 0) - (actor.y ?? 0));
+            return distCandidate < distClosest ? candidate : closest;
+        }, livingHeroes[0]);
+
+        const fallbackAction = actor.weapon ?? (Array.isArray(availableActions) ? availableActions[0] : null) ?? null;
+        return { moveTo: null, action: fallbackAction, target };
+    }
+
+    // Input handler should return { item, target, rounds, mode: "fire"|"reload", moveTo?, aimDirection? }.
+    // BlazE's rifle needs no target. Reload is { item: firearm, mode: "reload" }.
     getQueuePlayerAction(actor) {
-        return null;
+        return this.inputManager.consumeAction(actor);
     }
 
-    // Shared routing between the two execution engines: a MagicSpell always carries
-    // magicCost (even 0 is a defined number), a CharacterWeapon never does - that's
-    // the distinguishing field used to pick the engine.
-    resolveAction(actor, item, target, manaPool, targetPool) {
-        if (!item) 
-            return { 
-                success: false, 
-                reason: "No action item provided."
-        };
-        if (item.magicCost !== undefined) {
-            return executeSpellCast(actor, target, item, manaPool, targetPool);
+    // Shared routing between the execution engines: a MagicSpell carries numeric magicCost
+    // (or type === "Magic"), whereas a CharacterWeapon or Firearm never carries magicCost.
+    resolveAction(actor, item, target, manaPool, targetPool, extra = {}) {
+        if (!item) return { success: false, reason: "No action item provided." };
+
+        const isSpell = typeof item.magicCost === "number" || item.type === "Magic";
+        if (isSpell) {
+            return executeSpellCast(actor, target, item, manaPool, targetPool, extra.minigameResult, this.grid);
         }
-        // NOTE: obstacles/grid/aimDirection aren't threaded through processNextTurn yet,
-        // so AOE_CONE weapon attacks (Ace's greatsword) will no-op here until they are.
-        return executeWeaponAttack(actor, target, item, [], null, targetPool, null);
-    }  
+        if (item.type === "FIREARM") {
+            return executeFirearmAction(actor, item, {
+                mode: extra.mode,
+                target,
+                rounds: extra.rounds,
+                grid: this.grid,
+                enemies: targetPool
+            });
+        }
+        if (item.minigameType) {
+            return executeWeaponAttack(
+                actor,
+                target,
+                item,
+                [],
+                this.grid,
+                targetPool,
+                extra.aimDirection ?? null,
+                extra.minigameResult
+            );
+        }
+        return executeBasicAttack(actor, item, target, this.grid);
+    }
 
     resolveCombatVictory() {
-        if (this.activeEnemies.length === 0) return;
-        let totalXpPool = this.activeEnemies.reduce((sum, enemy) => sum + (enemy.xpReward || 0), 0);    
+        this.clearLifecycleTimers();
+        this.transitionToken++;
+        if (!this.activeEnemies.length) return;
 
-        distributeAdjustedEXP(this.party, totalXpPool);
-        
-        console.log(`Victory! Distributed total pool of ${totalXpPool} XP across party.`);
-
+        const pool = this.activeEnemies.reduce((s, e) => s + (e.xpReward || 0), 0);
+        distributeAdjustedEXP(pool, this.party, this.benchedParty);
         this.activeEnemies = [];
+        this.activeRoomNode = null;
         this.gameState = "MAP_EXPLORATION";
         this.currentRound = 0;
         this.turnQueue = [];
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
         this.combatEnded = false;
         this.heroMana.reset();
         this.villainMana.reset();
         this.updateGroupLevel();
     }
-    
+
     checkPartyDefeatState() {
-        // Guard against empty party arrays to avoid true on empty every() calls
-        let allUnconscious = this.party.length > 0 && this.party.every(rider => rider.hp <= 0 || rider.isDefeated);
-        if (allUnconscious) {
+        if (this.party.length > 0 && this.party.every(r => !isAlive(r))) {
             this.triggerRescueCutscene();
             return true;
         }
         return false;
     }
 
-    /**
-     * Character dialogue will occur after awakening from the campfire, active members who lost will state:
-     * (Rose and Star): "Sorry for not being strong enough"
-     * (Ace and BlazE): "I won't mess up this time."
-     * Echo: "Sorry for failing y'all"
-     * Strike: "I want payback!"
-     */
     triggerRescueCutscene() {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
         this.gameState = "CUTSCENE";
-        console.log("All active Masked Riders defeated! Benched allies arrive to carry the team away...");
-        
-        // Clear active combat data
         this.activeEnemies = [];
         this.turnQueue = [];
+        this.pendingActor = null;
+        this.awaitingHeroInput = false;
 
-        // Store timeout ID and reset party HP & state upon recovery
         this.rescueTimerId = setTimeout(() => {
-            this.party.forEach(rider => {
-                rider.hp = Math.floor(rider.maxHp * 0.25);
-                rider.isDefeated = false;
+            this.rescueTimerId = null;
+            if (token !== this.transitionToken || this.gameState !== "CUTSCENE") {
+                return;
+            }
+            this.party.forEach(r => {
+                const safeMaxHp = Number.isFinite(r.maxHp) && r.maxHp > 0 ? r.maxHp : 1;
+                r.hp = Math.max(1, Math.floor(safeMaxHp * 0.25));
+                r.isDefeated = false;
             });
             this.gameState = "MAP_EXPLORATION";
             this.combatEnded = false;
-            this.rescueTimerId = null;
-            console.log("Party recovered at safe zone. Resuming exploration.");
         }, 3000);
     }
 
     checkEnemyDefeatState() {
-        let allEnemiesDown = this.activeEnemies.every(enemy => enemy.hp <= 0 || enemy.isDefeated);
-        if (allEnemiesDown && this.activeEnemies.length > 0) {
+        if (this.activeEnemies.length > 0 && this.activeEnemies.every(e => !isAlive(e))) {
             this.triggerRiderFinisher();
             return true;
         }
@@ -228,13 +330,18 @@ export class GameDirector {
     }
 
     triggerRiderFinisher() {
+        this.clearLifecycleTimers();
+        const token = ++this.transitionToken;
+
         this.gameState = "FINISHER";
-        console.log("All threats neutralized! Executing universal Rider Finisher...");
-        
-        setTimeout(() => {
-            this.activeEnemies.forEach(enemy => {
-                enemy.hp = 0;
-                enemy.isDefeated = true;
+        this.finisherTimerId = setTimeout(() => {
+            this.finisherTimerId = null;
+            if (token !== this.transitionToken || this.gameState !== "FINISHER") {
+                return;
+            }
+            this.activeEnemies.forEach(e => {
+                e.hp = 0;
+                e.isDefeated = true;
             });
             this.resolveCombatVictory();
         }, 2000);

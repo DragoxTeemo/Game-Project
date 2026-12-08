@@ -1,136 +1,282 @@
-import { FoeArchetypes } from "../data/foes.js";
-import { Virus, MasterFoeRegistry } from "./foes.js";
+import { isAlive } from "../data/UnitState.js";
+import { FoeAIController } from "../combat/FoeAI.js";
+import { executeWeaponAttack } from "../combat/weaponExecutionEngine.js";
+import { executeSpellCast } from "../combat/SpellExecutionEngine.js";
+import { executeFirearmAttack, reloadFirearm } from "../combat/FirearmEngine.js";
 
-export function calculateGroupAverageLevel(party) {
-    if (!party || party.length === 0) return 1;
-    let totalLevel = party.reduce((sum, rider) => sum + (rider.level || 1), 0);
-    return Math.max(1, Math.round(totalLevel / party.length));
-}
+export class GameDirector {
+    constructor(config = {}) {
+        this.grid = config.grid ?? [];
+        this.obstacles = config.obstacles ?? [];
+        this.party = Array.isArray(config.party) ? config.party : [];
+        this.enemies = Array.isArray(config.enemies) ? config.enemies : [];
+        this.heroManaPool = config.heroManaPool ?? null;
+        this.foeManaPool = config.foeManaPool ?? null;
+        this.inputManager = config.inputManager ?? null;
+        this.uiController = config.uiController ?? null;
+        this.encounterDirector = config.encounterDirector ?? null;
 
-/**
- * Distributes XP separately to active and benched members.
- * @param {Array} activeParty - Riders currently in combat (receive 100% scaled XP)
- * @param {Array} benchedParty - Riders in reserve (receive reduced bench XP, e.g., 50%)
- * @param {number} totalXpPool - Base XP pool from the encounter
- * @param {number} benchRatio - Percentage of XP benched allies receive (default 0.5 or 50%)
- */
-
-
-export function distributeAdjustedEXP(activeParty = [], benchedParty = [], totalXpPool, benchRatio = 0.5) {
-    // Calculate the overall roster average level so both active and benched share a unified baseline
-    const completeRoster = [...activeParty, ...benchedParty];
-    let avgLevel = calculateGroupAverageLevel(completeRoster);
-
-    // Helper logic to process a specific group with an efficiency modifier
-    const rewardGroup = (group, efficiencyMultiplier) => {
-        group.forEach(rider => {
-            let levelDiff = (rider.level || 1) - avgLevel;
-            let multiplier = 1.0;
-
-            if (levelDiff > 0) {
-                multiplier = Math.max(0.2, 1.0 - (levelDiff * 0.05)); // High outlier penalty
-            } else if (levelDiff < 0) {
-                multiplier = Math.min(2.0, 1.0 + (Math.abs(levelDiff) * 0.1)); // Low outlier boost
-            }
-            
-            // Combine base pool, level outlier modifier, and active/bench efficiency
-            let finalExp = Math.floor(totalXpPool * multiplier * efficiencyMultiplier);
-            if (typeof rider.gainXp === "function") {
-                rider.gainXp(finalExp);
-            }
-        });
-    };
-    rewardGroup(activeParty, 1.0); // Active members recieve full efficiency
-    rewardGroup(benchedParty, 0.5); //Benched member recieve half
-}
-
-export class EncounterDirector {
-    /**
-     * Dynamically calculates an encounter threat budget smoothly from level 1 to 99.
-     * 
-     * @param {number} groupAverageLevel - The average level of the party.
-     * @returns {number} The calculated threat budget points.
-     */
-    static calculateThreatBudget(groupAverageLevel) {
-        // Smooth continuous scaling to prevent mid-game or late-game "drags"
-        // Scales from 3 points at level 1 up to ~47 points at level 99
-        return Math.floor(3 + (groupAverageLevel * 0.45));
+        this.combatId = 0;
+        this.inCombat = false;
+        this.turnQueue = [];
+        this.currentActor = null;
+        this._activeTimers = new Set();
+        this._pendingInputPromise = null;
     }
 
-    static generateRoomEncounter(groupAverageLevel, maxEnemies = 8) {
-        // Scaled budget bounded to prevent massive spam
-        let threatBudget = Math.min(36, Math.floor(3 + groupAverageLevel * 0.28));
-        let spawnedEnemies = [];
+    _scheduleTimer(callback, delayMs) {
+        const expectedCombatId = this.combatId;
+        const timerId = setTimeout(() => {
+            this._activeTimers.delete(timerId);
+            if (!this.inCombat || this.combatId !== expectedCombatId) return;
+            callback();
+        }, delayMs);
+        this._activeTimers.add(timerId);
+        return timerId;
+    }
 
+    clearPendingTimers() {
+        for (const timerId of this._activeTimers) {
+            clearTimeout(timerId);
+        }
+        this._activeTimers.clear();
+    }
 
-        // Flatten MasterFoeRegistry into a dynamic spawn list
-        let enemyRegistry = [];
-        for (let [archetype, archData] of Object.entries(MasterFoeRegistry)) {
-            for (let [tier, tierData] of Object.entries(archData.tiers)) {
-                enemyRegistry.push({
-                    archetype: archetype,
-                    tier: tier,
-                    cost: tierData.cost,
-                    minLevel: tierData.minLevel
+    startCombat({ grid, obstacles, party, enemies } = {}) {
+        this.clearPendingTimers();
+        this.combatId += 1;
+        this.inCombat = true;
+        this._pendingInputPromise = null;
+
+        if (grid) this.grid = grid;
+        if (obstacles) this.obstacles = obstacles;
+        if (Array.isArray(party)) this.party = party;
+        if (Array.isArray(enemies)) this.enemies = enemies;
+
+        this.buildTurnQueue();
+    }
+
+    endCombat() {
+        this.clearPendingTimers();
+        this.inCombat = false;
+        this.currentActor = null;
+        this._pendingInputPromise = null;
+    }
+
+    buildTurnQueue() {
+        const living = [...this.party, ...this.enemies].filter(isAlive);
+        this.turnQueue = living.sort((a, b) => (Number(b.speed) || 0) - (Number(a.speed) || 0));
+        return this.turnQueue;
+    }
+
+    getQueuePlayerAction() {
+        if (this.inputManager && typeof this.inputManager.consumeAction === "function") {
+            return this.inputManager.consumeAction();
+        }
+        return null;
+    }
+
+    promptPlayerAction(actor, ctx) {
+        if (this._pendingInputPromise) {
+            return this._pendingInputPromise;
+        }
+
+        if (this.uiController && typeof this.uiController.promptAction === "function") {
+            this._pendingInputPromise = Promise.resolve(this.uiController.promptAction(actor, ctx))
+                .finally(() => {
+                    this._pendingInputPromise = null;
                 });
-            }
+            return this._pendingInputPromise;
         }
 
-        // Fun variation override: 15% chance for a specialized theme encounter (All Ranged, All Tanks, etc.)
-        let themeOverride = null;
-        let rollTheme = Math.random();
-        if (rollTheme < 0.05) {
-            themeOverride = FoeArchetypes.AIRBORNE; // All Ranged Ambush
-        } else if (rollTheme < 0.10) {
-            themeOverride = FoeArchetypes.CYTOPATH; // All Tank Juggernaut Wave
-        } else if (rollTheme < 0.15) {
-            themeOverride = FoeArchetypes.VIRION;   // Swarm Wave
+        if (this.inputManager && typeof this.inputManager.waitForAction === "function") {
+            this._pendingInputPromise = Promise.resolve(this.inputManager.waitForAction(actor, ctx))
+                .finally(() => {
+                    this._pendingInputPromise = null;
+                });
+            return this._pendingInputPromise;
         }
 
-        let currentBudgetSpent = 0;
-        let attempts = 0;
-        const maxAttempts = 100;
+        return Promise.resolve(null);
+    }
 
-        while (attempts < maxAttempts) {
-            attempts++;
+    isHero(actor) {
+        return this.party.includes(actor) || actor?.faction === "hero" || actor?.isHero === true;
+    }
 
-            let remainingBudget = threatBudget - currentBudgetSpent;
+    async dispatchActorTurn(actor) {
+        if (!this.inCombat || !isAlive(actor)) {
+            return { skipped: true, reason: "inactive_or_defeated" };
+        }
 
-            let eligible = enemyRegistry.filter(e => {
-                if (e.minLevel > groupAverageLevel) return false;
-                if (e.cost > remainingBudget) return false;
-                if (themeOverride && e.archetype !== themeOverride) return false;
-                return true;
-            });
+        this.currentActor = actor;
+        const heroTurn = this.isHero(actor);
+        const ctx = {
+            grid: this.grid,
+            obstacles: this.obstacles,
+            party: this.party,
+            enemies: this.enemies,
+            allies: heroTurn ? this.party : this.enemies,
+            manaPool: heroTurn ? this.heroManaPool : this.foeManaPool
+        };
 
-            if (eligible.length === 0 && themeOverride) {
-                themeOverride = null;
-                continue;
-            }
-
-            if (eligible.length === 0 || (currentBudgetSpent > 0 && spawnedEnemies.length > 0 && Math.random() < 0.30)) {
-                if (spawnedEnemies.length > 0) break;
-            }
-
-            if (eligible.length === 0) break;
-
-            let weightedPool = [];
-            eligible.forEach(enemy => {
-                let weight = Math.max(1, 10 - enemy.cost);
-                for (let w = 0; w < weight; w++) {
-                    weightedPool.push(enemy);
+        if (heroTurn) {
+            let queued = this.getQueuePlayerAction();
+            if (!queued) {
+                const prompted = await this.promptPlayerAction(actor, ctx);
+                if (!this.inCombat || !isAlive(actor)) {
+                    return { skipped: true, reason: "combat_state_changed" };
                 }
-            });
+                queued = this.getQueuePlayerAction() ?? prompted;
+            }
 
-            let chosen = weightedPool[Math.floor(Math.random() * weightedPool.length)];
-            let virusInstance = new Virus(`Virus_${spawnedEnemies.length + 1}`, chosen.archetype, chosen.tier, groupAverageLevel);
-            
-            spawnedEnemies.push(virusInstance);
-            currentBudgetSpent += chosen.cost;
+            if (!queued) {
+                return { waiting: true, actor };
+            }
 
-            if (spawnedEnemies.length >= maxEnemies) break;
+            return this.resolveAction(actor, queued, ctx);
         }
 
-        return spawnedEnemies;
+        const aiDecision = typeof actor.takeTurn === "function"
+            ? actor.takeTurn(ctx)
+            : FoeAIController.takeTurn(actor, {
+                ...ctx,
+                availableActions: actor.actions ?? actor.availableActions ?? []
+            });
+
+        if (aiDecision?.moveTo && Number.isInteger(aiDecision.moveTo.x) && Number.isInteger(aiDecision.moveTo.y)) {
+            actor.x = aiDecision.moveTo.x;
+            actor.y = aiDecision.moveTo.y;
+        }
+
+        if (!aiDecision?.action) {
+            return { movedOnly: true, moveTo: aiDecision?.moveTo ?? null };
+        }
+
+        return this.resolveAction(actor, {
+            item: aiDecision.action,
+            target: aiDecision.target,
+            aimState: aiDecision.aimState ?? "white"
+        }, ctx);
+    }
+
+    resolveAction(actor, actionPayload, ctx = {}) {
+        if (!actionPayload || typeof actionPayload !== "object") {
+            return { success: false, reason: "no_action_payload" };
+        }
+
+        if (actionPayload.moveTo && Number.isInteger(actionPayload.moveTo.x) && Number.isInteger(actionPayload.moveTo.y)) {
+            actor.x = actionPayload.moveTo.x;
+            actor.y = actionPayload.moveTo.y;
+        }
+
+        const item = actionPayload.item ?? actionPayload.action ?? null;
+        if (!item) {
+            return { success: true, movedOnly: true };
+        }
+
+        const heroTurn = this.isHero(actor);
+        const manaPool = ctx.manaPool ?? (heroTurn ? this.heroManaPool : this.foeManaPool);
+        const targetPool = heroTurn ? this.enemies : this.party;
+        const grid = ctx.grid ?? this.grid;
+        const obstacles = ctx.obstacles ?? this.obstacles;
+
+        if (actionPayload.mode === "reload" || actionPayload.kind === "reload") {
+            return reloadFirearm(item);
+        }
+
+        if (item.type === "FIREARM") {
+            return executeFirearmAttack(
+                actor,
+                actionPayload.target,
+                item,
+                actionPayload.rounds ?? 1,
+                obstacles,
+                targetPool,
+                actionPayload.minigameResult ?? null
+            );
+        }
+
+        const isMagic = item.type === "Magic" ||
+            (typeof item.magicCost === "number" && item.magicCost > 0);
+
+        if (isMagic) {
+            return executeSpellCast(
+                actor,
+                actionPayload.target,
+                item,
+                manaPool,
+                targetPool,
+                actionPayload.minigameResult ?? null,
+                grid
+            );
+        }
+
+        return executeWeaponAttack(
+            actor,
+            actionPayload.target,
+            item,
+            obstacles,
+            grid,
+            targetPool,
+            actionPayload.aimDirection ?? null,
+            actionPayload.minigameResult ?? null
+        );
+    }
+
+    triggerRescueCutscene(rescuedRiders = this.party, onComplete = null) {
+        const list = Array.isArray(rescuedRiders) ? rescuedRiders : [];
+        for (const r of list) {
+            if (!r || typeof r !== "object") continue;
+            const maxHp = Math.max(1, Number(r.maxHp ?? r.maxHP) || 1);
+            if (!isAlive(r)) {
+                r.hp = Math.max(1, Math.floor(maxHp * 0.25));
+            }
+        }
+
+        return this._scheduleTimer(() => {
+            if (typeof onComplete === "function") {
+                onComplete();
+            }
+        }, 3000);
+    }
+
+    triggerRiderFinisher(finisherData = {}, onComplete = null) {
+        return this._scheduleTimer(() => {
+            if (typeof onComplete === "function") {
+                onComplete(finisherData);
+            }
+        }, 2000);
+    }
+
+    checkCombatOutcome() {
+        const anyHeroAlive = this.party.some(isAlive);
+        const anyFoeAlive = this.enemies.some(isAlive);
+
+        if (!anyHeroAlive && !anyFoeAlive) return "draw";
+        if (!anyFoeAlive) return "victory";
+        if (!anyHeroAlive) return "defeat";
+        return "ongoing";
+    }
+
+    prepareRoomEncounter(roomNode = {}, options = {}) {
+        if (!this.encounterDirector || typeof this.encounterDirector.generateRoomEncounter !== "function") {
+            throw new Error("EncounterDirector is not configured on GameDirector.");
+        }
+        const encounter = this.encounterDirector.generateRoomEncounter(roomNode, options);
+        this.enemies = encounter.enemies;
+        return encounter;
+    }
+
+    awardCombatXp(totalXpPool, benchedParty = [], benchShareRatio = 0.5) {
+        if (!this.encounterDirector || typeof this.encounterDirector.distributeAdjustedEXP !== "function") {
+            return { distributed: 0, recipients: [] };
+        }
+        return this.encounterDirector.distributeAdjustedEXP(
+            totalXpPool,
+            this.party,
+            benchedParty,
+            benchShareRatio
+        );
     }
 }

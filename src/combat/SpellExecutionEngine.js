@@ -1,42 +1,54 @@
-import { CombatAction } from "./actions.js";
+import { CombatAction } from "./CombatAction.js";
 import { CombatMath } from "./CombatMath.js";
+import { evaluateAimState } from "./tactics.js";
+import { isAlive } from "../data/UnitState.js";
+
+function normalizeMultiplier(minigameResult) {
+    if (!minigameResult || typeof minigameResult !== "object") {
+        return { multiplier: 1.0, text: "Hit!" };
+    }
+    const raw = Number(minigameResult.multiplier);
+    const multiplier = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const text = typeof minigameResult.text === "string" && minigameResult.text.trim()
+        ? minigameResult.text
+        : (multiplier > 0 ? "Hit!" : "Miss!");
+
+    return {
+        ...minigameResult,
+        multiplier,
+        text,
+    };
+}
 
 /**
- * executeSpellCast
- * @param {Object} attacker - caster (MaskedRider or Virus instance)
- * @param {Object} primaryTarget - intended single target (ignored for AOE scope)
- * @param {Object} spell - a MagicSpell instance (magic.js / foeSpells.js)
- * @param {SharedManaPool} manaPool - the caster side's shared pool (heroMana or villainMana)
- * @param {Array} targetPool - the full set of valid AOE targets, used when spell.scope === "AOE".
- *     A hero spell passes GameDirector.activeEnemies; a villain spell passes GameDirector.party.
- *     (Previously hardcoded as enemiesInRoom, which only worked for hero-cast spells.)
- * @param {Object} [minigameResult] - optional pre-resolved minigame outcome; defaults to a guaranteed hit
+ * Executes a magic spell against a single target or an AOE target pool.
+ *
+ * @param {Object} attacker       Caster unit (`MaskedRider` or `Virus`)
+ * @param {Object|null} primaryTarget Single target (ignored for AOE)
+ * @param {Object} spell          `MagicSpell` definition
+ * @param {Object|null} manaPool  Caster side's `SharedManaPool`
+ * @param {Array<Object>} targetPool Candidate AOE targets
+ * @param {Object|null} minigameResult Optional pre-resolved outcome; defaults to full hit
+ * @param {Array<Array<Object>>|null} grid Optional battle grid for single-target range and sight check
  */
-
-
-export function executeSpellCast(attacker, primaryTarget, spell, manaPool, targetPool = [], minigameResult = null) {
-    if (!manaPool.canAfford(spell.magicCost)) {
-        return { success: false, reason: "Not enough shared mana." };
+export function executeSpellCast(
+    attacker,
+    primaryTarget,
+    spell,
+    manaPool,
+    targetPool = [],
+    minigameResult = null,
+    grid = null
+) {
+    if (!spell || typeof spell !== "object") {
+        return {
+            success: false,
+            reason: "no_spell",
+            action: null,
+        };
     }
- 
-    let resolvedMinigame = minigameResult || { multiplier: 1.0, text: "Hit!" };
- 
-    // Casting still costs mana even on a miss - only the damage application is skipped
-    manaPool.spend(spell.magicCost);
- 
-    let hitResults = { enemiesDamaged: 0 };
- 
-    if (resolvedMinigame.multiplier > 0) {
-        let targets = spell.scope === "AOE" ? targetPool : [primaryTarget];
-        targets.forEach(target => {
-            if (!target || target.isDefeated) return;
-            let rawDamage = CombatMath.calculateMagicDamage(attacker, target, spell.basePower);
-            let finalDamage = Math.floor(rawDamage * resolvedMinigame.multiplier);
-            target.hp -= finalDamage;
-            hitResults.enemiesDamaged++;
-        });
-    }
-    let action = new CombatAction(
+
+    const action = new CombatAction(
         spell.name,
         "Magic",
         spell.element,
@@ -45,5 +57,88 @@ export function executeSpellCast(attacker, primaryTarget, spell, manaPool, targe
         spell.range,
         spell.magicCost
     );
-    return { success: true, hit: resolvedMinigame.multiplier > 0, action, minigameResult: resolvedMinigame, hitResults };
+
+    if (!isAlive(attacker)) {
+        return {
+            success: false,
+            reason: "caster_defeated",
+            action,
+        };
+    }
+
+    const hasCanAfford = Boolean(manaPool && typeof manaPool.canAfford === "function");
+    if (hasCanAfford && !manaPool.canAfford(action.magicCost)) {
+        return {
+            success: false,
+            reason: "Not enough shared mana.",
+            action,
+        };
+    }
+
+    const isAoe = typeof action.isAreaOfEffect === "function"
+        ? action.isAreaOfEffect()
+        : action.scope === "AOE" || action.scope === "AOE_CONE";
+
+    let validTargets = [];
+    if (isAoe) {
+        const candidates = Array.isArray(targetPool) ? targetPool : [];
+        validTargets = candidates.filter((unit) => isAlive(unit));
+        if (validTargets.length === 0) {
+            return {
+                success: false,
+                reason: "no_targets",
+                action,
+            };
+        }
+    } else {
+        if (!isAlive(primaryTarget)) {
+            return {
+                success: false,
+                reason: "no_target",
+                action,
+            };
+        }
+        if (grid && evaluateAimState(attacker, primaryTarget, action.range, grid) === "red") {
+            return {
+                success: false,
+                reason: "no_sight",
+                action,
+            };
+        }
+        validTargets = [primaryTarget];
+    }
+
+    const resolvedMinigame = normalizeMultiplier(minigameResult);
+
+    // Spend mana once target and line-of-sight checks pass, even if the minigame misses.
+    if (manaPool && typeof manaPool.spend === "function") {
+        manaPool.spend(action.magicCost);
+    }
+
+    const hitResults = {
+        enemiesDamaged: 0,
+        totalDamageDealt: 0,
+    };
+
+    if (resolvedMinigame.multiplier > 0) {
+        for (const target of validTargets) {
+            if (!isAlive(target)) continue;
+
+            const raw = CombatMath.calculateMagicDamage(attacker, target, action.power);
+            const fx = CombatMath.elementMultiplier(target, action.element);
+            const scaledDamage = Math.max(0, Math.floor(raw * fx * resolvedMinigame.multiplier));
+            const appliedDamage = CombatMath.applyDamage(target, scaledDamage);
+
+            hitResults.enemiesDamaged++;
+            hitResults.totalDamageDealt += appliedDamage;
+        }
+    }
+
+    return {
+        success: true,
+        hit: resolvedMinigame.multiplier > 0,
+        action,
+        minigameResult: resolvedMinigame,
+        hitResults,
+    };
 }

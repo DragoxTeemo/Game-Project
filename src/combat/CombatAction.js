@@ -1,31 +1,125 @@
-/**
- * Future concepts:
- * Minigame feature, in a modular/shared system:
- * -Ace: A simple mouse-grab-slide mechanic to replicate the act of cleaving/attacking with his giant sword, not always in the same place
- *      so can attack down to up or left to right
- * - BlazE: a Fallout Style percent chance to shooting, but when enemies are behind scrap, there will be a -10% on all of BlazE's attacks
- * - Rose: An undertale/deltarune style attack time bar feature
- * - Strike: spam clicking the mouce on a random area of the screen 
- * - Echo using his Echoes of allies will be the same as his allies just that in the addition of elemental damage on top of the basic attacks 
- *      (as he has the Echoes + Elements for a total of 16 combinations) to prevent a time sink the elemental damage is a percentage on top of
- *      basic attacks (so like 10%-25% as he progressively gets stronger as simple as a for each 25% level is when the damage percentage increases)
- *      for sake of simplicity each new form is literally the same as each respective allies
- * - Alice might be a time sink as this is a Pokemon/Persona feature:
- *      Each Mystic change affects her spells (Dragon for Ice, Phoenix for Fire, Unicorn for Light, Peacock for Shadow, Pixie for Wind)
- *      Right now only two spells exist: Single Target and AOE spells and each form changes her stats each for the respective ally
- *      Dragon is Ace so high defense; Pixie might be Rose's agility; Unicorn is Strike's Speed; Phoenix is Blaze's stats; 
- *      Peacock and Princess (Base Form) is the only unique one  
- */
+export const ACTION_TYPES = Object.freeze(["Physical", "Magic"]);
 
-// An executed skill instance which will be processed by an engine during a turn
+export const ACTION_SCOPES = Object.freeze([
+    "SINGLE",
+    "SINGLE_TARGET",
+    "AOE",
+    "AOE_CONE",
+]);
+
+export const ACTION_ELEMENTS = Object.freeze([
+    "Physical",
+    "Fire",
+    "Ice",
+    "Lightning",
+    "Wind",
+    "Earth",
+    "Water",
+    "Light",
+    "Dark",
+    "None",
+]);
+
+function normalizeNonNegativeNumber(value, fallback) {
+    if (typeof value === "boolean" || value === null || value === undefined) {
+        return fallback;
+    }
+    if (typeof value === "string" && value.trim() === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) {
+        return fallback;
+    }
+    return num;
+}
+
+function normalizePower(value, fallback = 0) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+        return fallback;
+    }
+    return Math.max(0, num);
+}
+
+function normalizeStringEnum(value, allowedList, fallback, caseInsensitive = true) {
+    if (typeof value !== "string") {
+        return fallback;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+        return fallback;
+    }
+
+    if (!caseInsensitive) {
+        return allowedList.includes(trimmed) ? trimmed : fallback;
+    }
+
+    const lower = trimmed.toLowerCase();
+    const matched = allowedList.find((item) => item.toLowerCase() === lower);
+    return matched ?? fallback;
+}
+
 export class CombatAction {
-    constructor(name, type, element, power, scope, range = 1, magicCost = 0) {
-        this.name = name;           // "Shotgun", "Ice Spike", "Whip Strike"
-        this.type = type;           // "Physical" (strength/defense) or "Magic" (magic/ward)
-        this.element = element;     // Elements.FIRE.name (and other elements) or Elements.PHYSICAL.name (not an element but is effectively no different)
-        this.power = power;         // (Base Power that's not counting the strength/magic against defense/ward)
-        this.scope = scope;         // AOE (Has a certain range like a radius of 4+ (character movement in average is 4)) vs Single Target 
-        this.range = range;         // For single target for how far the attack is
-        this.magicCost = magicCost; // Shared mana; physical attack doesn't consume mana
+    constructor(
+        name,
+        type = "Physical",
+        element = "Physical",
+        power = 0,
+        scope = "SINGLE",
+        range = 1,
+        magicCost = 0
+    ) {
+        const cleanName = typeof name === "string" && name.trim()
+            ? name.trim()
+            : "Unnamed Action";
+
+        const normalizedType = normalizeStringEnum(type, ACTION_TYPES, "Physical");
+        const defaultElement = normalizedType === "Magic" ? "None" : "Physical";
+        const normalizedElement = normalizeStringEnum(
+            element,
+            ACTION_ELEMENTS,
+            defaultElement
+        );
+        const normalizedScope = normalizeStringEnum(scope, ACTION_SCOPES, "SINGLE");
+
+        // Guard against NaN/Infinity/negative values with safe defaults:
+        // - range defaults to 1 (minimum 0 so melee/point-blank never goes negative)
+        // - magicCost defaults to 0 (physical actions also clamp to 0)
+        const safeRange = normalizeNonNegativeNumber(range, 1);
+        const rawMagicCost = normalizedType === "Physical" ? 0 : magicCost;
+        const safeMagicCost = normalizeNonNegativeNumber(rawMagicCost, 0);
+
+        this.name = cleanName;
+        this.type = normalizedType;
+        this.element = normalizedElement;
+        this.power = normalizePower(power, 0);
+        this.scope = normalizedScope;
+        this.range = safeRange;
+        this.magicCost = safeMagicCost;
+    }
+
+    isMagic() {
+        return this.type === "Magic";
+    }
+
+    isPhysical() {
+        return this.type === "Physical";
+    }
+
+    isAreaOfEffect() {
+        return this.scope === "AOE" || this.scope === "AOE_CONE";
+    }
+
+    toSummary() {
+        return {
+            name: this.name,
+            type: this.type,
+            element: this.element,
+            power: this.power,
+            scope: this.scope,
+            range: this.range,
+            magicCost: this.magicCost,
+        };
     }
 }
