@@ -11,6 +11,59 @@ const microBtn = document.getElementById('microBtn');
 
 let noiseSeedOffset = Math.random() * 1000;
 
+function carveGuaranteedPathways(grid, width, height) {
+    const centerX = Math.floor(width / 2);
+    const centerY = Math.floor(height / 2);
+
+    for (let x = 0; x < width; x++) {
+        grid[x][centerY] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+    for (let y = 0; y < height; y++) {
+        grid[centerX][y] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+
+    return grid;
+}
+
+export function injectColumns(grid, width, height, minSpacing = 4, rarityChance = 0.2) {
+    if (!Array.isArray(grid) || grid.length === 0) return grid;
+
+    const minX = 3;
+    const maxX = width - 4;
+    const minY = 3;
+    const maxY = height - 4;
+
+    if (minX > maxX || minY > maxY) return grid;
+
+    const placedColumnCenters = [];
+    const candidates = [];
+
+    for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+            const tile = grid[x]?.[y];
+            if (tile && tile.type === "floor") {
+                candidates.push({ x, y });
+            }
+        }
+    }
+
+    candidates.sort(() => Math.random() - 0.5);
+
+    for (const candidate of candidates) {
+        if (Math.random() > rarityChance) continue;
+        const tooClose = placedColumnCenters.some(placed => {
+            const distChebyshev = Math.max(Math.abs(candidate.x - placed.x), Math.abs(candidate.y - placed.y));
+            return distChebyshev < minSpacing;
+        });
+        if (!tooClose) {
+            grid[candidate.x][candidate.y] = { type: "column", isIndestructible: false, isCover: true };
+            placedColumnCenters.push(candidate);
+        }
+    }
+
+    return grid;
+}
+
 // 1. MICRO MAP GENERATION
 export function generateMicroMap(width, height, seedOffset = null) {
     const safeW = Math.max(1, Math.floor(Number(width) || 0));
@@ -285,7 +338,9 @@ export function connectMicroMapToGameplay(
     {
         tileWidth = canvas.width / grid.length,
         tileHeight = canvas.height / grid[0].length,
-        collisionRadius = Math.min(tileWidth, tileHeight) * 0.2
+        collisionRadius = Math.min(tileWidth, tileHeight) * 0.2,
+        targetCanvas = canvas,
+        targetCtx = ctx
     } = {}
 ) {
     if (!controller || !Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
@@ -318,10 +373,10 @@ export function connectMicroMapToGameplay(
         const positions = party?.length
             ? party.map(member => ({ position: member.position, isActive: member === player }))
             : position;
-        drawMicroMapVisual(grid, positions);
+        drawMicroMapVisual(grid, positions, targetCanvas, targetCtx);
         previousOnMove?.(position, player);
     };
-    drawMicroMapVisual(grid, controller.position);
+    drawMicroMapVisual(grid, controller.position, targetCanvas, targetCtx);
     return controller;
 }
 
@@ -332,7 +387,9 @@ export function createMicroMapGameplaySession(
         tileWidth = canvas.width / grid.length,
         tileHeight = canvas.height / grid[0].length,
         collisionRadius,
-        controllerOptions = {}
+        controllerOptions = {},
+        targetCanvas = canvas,
+        targetCtx = ctx
     } = {}
 ) {
     const startPosition = controllerOptions.startPosition || {
@@ -356,11 +413,22 @@ export function createMicroMapGameplaySession(
         };
     });
     session.controller.position = { ...session.controller.player.position };
-    connectMicroMapToGameplay(session.controller, grid, { tileWidth, tileHeight, collisionRadius });
-    drawMicroMapVisual(grid, session.director.party.map((member, index) => ({
-        position: member.position,
-        isActive: index === 0
-    })));
+    connectMicroMapToGameplay(session.controller, grid, {
+        tileWidth,
+        tileHeight,
+        collisionRadius,
+        targetCanvas,
+        targetCtx
+    });
+    drawMicroMapVisual(
+        grid,
+        session.director.party.map((member, index) => ({
+            position: member.position,
+            isActive: index === 0
+        })),
+        targetCanvas,
+        targetCtx
+    );
     return session;
 }
 
@@ -481,106 +549,20 @@ function isMapFullyAccessible(startNode, allNodes) {
     return visited.size === allNodes.size;
 }
 
-export function injectColumns(grid, width, height, minSpacing = 4, rarityChance = 0.2) {
-    if (!Array.isArray(grid) || grid.length === 0) return grid;
-
-    const minX = 3;
-    const maxX = width - 4;
-    const minY = 3;
-    const maxY = height - 4;
-
-    if (minX > maxX || minY > maxY) return grid;
-
-    const placedColumnCenters = [];
-    const candidates = [];
-
-    for (let x = minX; x <= maxX; x++) {
-        for (let y = minY; y <= maxY; y++) {
-            const tile = grid[x]?.[y];
-            if (tile && tile.type === "floor") {
-                candidates.push({ x, y });
-            }
-        }
-    }
-
-    candidates.sort(() => Math.random() - 0.5);
-
-    for (const candidate of candidates) {
-        const { x, y } = candidate;
-
-        const crossTile = [
-            { x, y },
-            { x, y: y - 1 },
-            { x, y: y + 1 },
-            { x: x - 1, y },
-            { x: x + 1, y }
-        ];
-
-        const canPlace = crossTile.every(t => {
-            const tObj = grid[t.x]?.[t.y];
-            return tObj && tObj.type === "floor";
-        });
-
-        if (!canPlace) continue;
-
-        let tooClose = false;
-        for (const placed of placedColumnCenters) {
-            const dist = Math.max(Math.abs(x - placed.x), Math.abs(y - placed.y));
-            if (dist < minSpacing) {
-                tooClose = true;
-                break;
-            }
-        }
-
-        if (!tooClose && Math.random() < rarityChance) {
-            for (const t of crossTile) {
-                grid[t.x][t.y] = {
-                    type: "column",
-                    isIndestructible: true,
-                    isCover: true
-                };
-            }
-            placedColumnCenters.push({ x, y });
-        }
-    }
-
-    return grid;
-}
-
-function carveGuaranteedPathways(grid, width, height) {
-    if (!Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
-        return grid;
-    }
-
-    const safeW = Math.min(width, grid.length);
-    const safeH = Math.min(height, grid[0].length);
-    const centerX = Math.floor(safeW / 2);
-    const centerY = Math.floor(safeH / 2);
-
-    for (let x = 0; x < safeW; x++) {
-        grid[x][centerY] = { type: "floor", isIndestructible: false, isCover: false };
-    }
-    for (let y = 0; y < safeH; y++) {
-        grid[centerX][y] = { type: "floor", isIndestructible: false, isCover: false };
-    }
-
-    return grid;
-}
-
 // UI Event binding
 let activeGameplaySession = null;
 let activeCharacterSwitchHandler = null;
 
 macroBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Macro Map...";
-    let macroData = generateValidatedMacroMap(Math.floor(Math.random() * 10) + 1);
+    const macroData = generateValidatedMacroMap(Math.floor(Math.random() * 10) + 1);
     drawMacroMapVisual(macroData);
     statusText.textContent = `Macro Map Generated (Valid: ${macroData.success})`;
 });
 
 microBtn.addEventListener('click', () => {
     statusText.textContent = "Generating Micro Map...";
-    let microGrid = generateMicroMap(15, 15);
+    const microGrid = generateMicroMap(15, 15, noiseSeedOffset);
     if (activeCharacterSwitchHandler) {
         window.removeEventListener("keydown", activeCharacterSwitchHandler);
         activeCharacterSwitchHandler = null;
@@ -613,9 +595,9 @@ microBtn.addEventListener('click', () => {
 });
 
 // Initial micro render on script load
-let initialMicro = generateMicroMap(15, 15);
+const initialMicro = generateMicroMap(15, 15, noiseSeedOffset);
 drawMicroMapVisual(initialMicro);
 
 // Initial macro render
-let initialMacroData = generateValidatedMacroMap(1);
+const initialMacroData = generateValidatedMacroMap(1);
 drawMacroMapVisual(initialMacroData);
