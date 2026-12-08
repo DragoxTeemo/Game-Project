@@ -1,5 +1,6 @@
 import { Elements } from "./Elements.js";
 import { FoeAI } from "./FoeAI.js";
+import { FoeArchetypes, FoeTiers } from "./FoeAI.js";
 
 //Placeholder names
 export const FoeArchetypes = {
