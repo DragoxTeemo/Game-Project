@@ -87,6 +87,7 @@ export class MiniGameUIController {
             const stopBtn = containerElement.querySelector(".minigame-stop-btn");
             if (stopBtn) {
                 stopBtn.onclick = finish;
+                stopBtn.focus();
             } else {
                 finish();
             }
@@ -150,6 +151,7 @@ export class MiniGameUIController {
             const hitBtn = containerElement.querySelector(".timing-hit-btn");
             if (hitBtn) {
                 hitBtn.onclick = finish;
+                hitBtn.focus();
             } else {
                 finish();
             }
@@ -186,6 +188,7 @@ export class MiniGameUIController {
                         clickCount++;
                     }
                 };
+                punchBtn.focus();
             }
 
             const timerInterval = setInterval(() => {

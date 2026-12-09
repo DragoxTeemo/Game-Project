@@ -1,4 +1,5 @@
 import { isAlive } from "../data/UnitState.js";
+import { facingFromDelta } from "../data/UnitFacing.js";
 
 // grid[x][y]; units carry tile coords on unit.x / unit.y.
 // Impassable: column, wall, natural_wall, scrap, other living units. Mud costs 2 (unless mover.isImmuneToMud).
@@ -211,4 +212,12 @@ export function findPath(grid, start, target, units = [], mover = null) {
     }
 
     return [];
+}
+/** Facing after a path move is the direction of its final traversed tile. */
+export function getPathFacing(grid, start, target, units = [], mover = null, fallback = "front") {
+    const path = findPath(grid, start, target, units, mover);
+    if (path.length < 2) return fallback;
+    const from = path[path.length - 2];
+    const to = path[path.length - 1];
+    return facingFromDelta(to.x - from.x, to.y - from.y, fallback);
 }

@@ -48,6 +48,7 @@ export const EchoForms = {
         elements: Elements.PHYSICAL.name,
         allowedElements: [], // Base form lacks elemental selection
         statWeight: { strength: 1.0, defense: 1.0, magic: 1.0, ward: 1.0, speed: 1.0 },
+        minigameType: null,
         executeMiniGame: null
     },
     BLADE: {
@@ -55,6 +56,7 @@ export const EchoForms = {
         elements: Elements.PHYSICAL.name,
         allowedElements: [...ECHO_COMBAT_ELEMENTS],
         statWeight: { strength: 1.3, defense: 1.2, magic: 0.5, ward: 0.9, speed: 0.6 },
+        minigameType: "SLIDER",
         executeMiniGame: invokeSlider
     },
     RANGE: {
@@ -62,6 +64,7 @@ export const EchoForms = {
         elements: Elements.PHYSICAL.name,
         allowedElements: [...ECHO_COMBAT_ELEMENTS],
         statWeight: { strength: 0.8, defense: 1.1, magic: 0.7, ward: 1.1, speed: 0.8 },
+        minigameType: "RNG",
         executeMiniGame: invokeRng
     },
     FLOW: {
@@ -69,6 +72,7 @@ export const EchoForms = {
         elements: Elements.PHYSICAL.name,
         allowedElements: [...ECHO_COMBAT_ELEMENTS],
         statWeight: { strength: 0.6, defense: 0.7, magic: 1.3, ward: 0.9, speed: 1.0 },
+        minigameType: "TIMING",
         executeMiniGame: invokeTiming
     },
     SPEED: {
@@ -76,6 +80,7 @@ export const EchoForms = {
         elements: Elements.PHYSICAL.name,
         allowedElements: [...ECHO_COMBAT_ELEMENTS],
         statWeight: { strength: 0.9, defense: 0.8, magic: 0.7, ward: 0.8, speed: 1.3 },
+        minigameType: "SPAM",
         executeMiniGame: invokeSpam
     }
 };

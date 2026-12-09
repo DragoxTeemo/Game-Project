@@ -1,4 +1,4 @@
-import { evaluateAimState, calculateHitProb, getConeTiles, chebyshev } from "./tactics.js";
+import { evaluateAimState, calculateHitProb, getConeTiles, chebyshev, setFacingFromAim } from "./tactics.js";
 import { getReachableTiles, unitMovePoints } from "./Pathfinding.js";
 import { isAlive } from "../data/UnitState.js";
 import { MiniGameUIController } from "./MiniGameUIController.js";
@@ -215,29 +215,35 @@ export function validatePlayerAction(actor, action, ctx = {}, choice = {}) {
 }
 
 export async function buildPlayerAction(actor, weapon, target, grid, enemies = [], extraParams = {}) {
-    let minigameResult = null;
+    let minigameResult = extraParams.minigameResult && typeof extraParams.minigameResult === "object"
+        ? extraParams.minigameResult
+        : null;
     const uiContainer = typeof document !== "undefined"
         ? document.getElementById("minigame-overlay-container")
         : null;
+    const activeForm = actor?.forms?.[actor?.activeFormKey];
+    const formOverridesMinigame = activeForm && Object.hasOwn(activeForm, "minigameType");
+    const minigameType = formOverridesMinigame ? activeForm.minigameType : weapon?.minigameType;
 
-    if (weapon && typeof weapon === "object") {
-        if (weapon.minigameType === "SLIDER" && uiContainer) {
+    if (extraParams.aimDirection) setFacingFromAim(actor, extraParams.aimDirection, true);
+    else if (target) setFacingFromAim(actor, target);
+
+    if (!minigameResult && extraParams.mode !== "reload" && weapon && typeof weapon === "object") {
+        if (minigameType === "SLIDER" && uiContainer) {
             minigameResult = await MiniGameUIController.promptSlider(uiContainer, weapon);
-        } else if (weapon.minigameType === "TIMING" && uiContainer) {
+        } else if (minigameType === "TIMING" && uiContainer) {
             minigameResult = await MiniGameUIController.promptTimingBar(
                 uiContainer,
                 weapon.timingZones || { tStart: 40, tEnd: 60, pStart: 20, pEnd: 80 }
             );
-        } else if (weapon.minigameType === "SPAM" && uiContainer) {
+        } else if (minigameType === "SPAM" && uiContainer) {
             minigameResult = await MiniGameUIController.promptSpamClick(
                 uiContainer,
                 weapon.targetClicks || 12
             );
-        } else if (weapon.minigameType === "RNG") {
-            const aim = evaluateAimState(actor, target, weapon.range, grid);
+        } else if (minigameType === "RNG") {
+            const aim = target ? evaluateAimState(actor, target, weapon.range, grid) : "white";
             minigameResult = MiniGameSystem.runRNGHitCheck(weapon.accuracy ?? 85, aim === "yellow");
-        } else if (extraParams.minigameResult !== undefined) {
-            minigameResult = extraParams.minigameResult;
         }
     }
 
@@ -248,6 +254,7 @@ export async function buildPlayerAction(actor, weapon, target, grid, enemies = [
         mode: extraParams.mode || "fire",
         moveTo: extraParams.moveTo || null,
         aimDirection: extraParams.aimDirection || null,
+        minigameType,
         minigameResult
     };
 }

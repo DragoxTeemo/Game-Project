@@ -1,7 +1,7 @@
 import { MiniGameSystem } from "./minigame.js";
 import { CombatAction } from "./CombatAction.js";
 import { CombatMath } from "./CombatMath.js";
-import { evaluateAimState, calculateHitProb, executeAceGreatSword } from "./tactics.js";
+import { evaluateAimState, calculateHitProb, executeAceGreatSword, setFacingFromAim } from "./tactics.js";
 import { isAlive } from "../data/UnitState.js";
 import { normalizeActionScope } from "./CombatAction.js";
 
@@ -96,6 +96,7 @@ export function executeWeaponAttack(
         if (!aimDirection) {
             return { success: false, reason: "no_direction" };
         }
+        setFacingFromAim(attacker, aimDirection, true);
     } else {
         if (!isAlive(primaryTarget)) {
             return { success: false, reason: "no_target" };
@@ -104,6 +105,7 @@ export function executeWeaponAttack(
         if (!targetPos) {
             return { success: false, reason: "no_target_pos" };
         }
+        setFacingFromAim(attacker, targetPos);
         aimState = evaluateAimState(attackerPos, targetPos, aimWeapon, obstacleList);
         if (aimState === "red") {
             return { success: false, reason: "Unable to target" };

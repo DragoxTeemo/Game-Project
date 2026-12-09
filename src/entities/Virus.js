@@ -36,6 +36,7 @@ export class Virus {
         this.level = this.calculateScaledLevel(groupLevel, tier);
 
         this.faction = "villain";
+        this.facing = "front";
         this.isDefeated = false;
         this.isImmuneToMud = false;
         this.x = 0; // tile coordinates, set by placeUnits()

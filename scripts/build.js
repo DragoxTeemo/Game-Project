@@ -16,5 +16,6 @@ await mkdir(output, { recursive: true });
 await cp(path.join(root, "index.html"), path.join(output, "index.html"));
 await cp(path.join(root, "bw-ui.css"), path.join(output, "bw-ui.css"));
 await cp(path.join(root, "src"), path.join(output, "src"), { recursive: true });
+await cp(path.join(root, "image"), path.join(output, "image"), { recursive: true });
 await cp(noiseSource, path.join(output, "node_modules", "simplex-noise"), { recursive: true });
 console.log("Static production package created in dist/ with simplex-noise served locally.");

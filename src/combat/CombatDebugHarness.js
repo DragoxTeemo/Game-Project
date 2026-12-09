@@ -8,6 +8,10 @@ import { CombatAction, normalizeActionScope } from "./CombatAction.js";
 import { Virus } from "../entities/Virus.js";
 import { FoeArchetypes, FoeTiers } from "../data/foeConfig.js";
 import { isAlive } from "../data/UnitState.js";
+import { faceToward } from "../data/UnitFacing.js";
+import { getSpriteSheetUrl, riderFacingFrame, SPRITE_SHEET_SIZE, RIDER_FRAME_SIZE } from "../UI/SpriteSheets.js";
+import { buildPlayerAction } from "./TurnInput.js";
+import { EchoForms } from "../forms/echoForms.js";
 
 function requireCheck(condition, message) {
     if (!condition) throw new Error(`Combat smoke test failed: ${message}`);
@@ -48,6 +52,16 @@ export async function runCombatSmokeTest() {
         requireCheck(!director.moveUnit(hero, { x: 1, y: 2 }), "movement rejects a wall tile");
         requireCheck(director.moveUnit(hero, { x: 1, y: 0 }), "movement accepts a reachable tile");
         hero.x = 1; hero.y = 1; hero.position = { x: 1, y: 1 };
+        requireCheck(director.moveUnit(hero, { x: 0, y: 1 }) && hero.facing === "left", "path movement updates Rider facing");
+        hero.x = 1; hero.y = 1; hero.position = { x: 1, y: 1 };
+        faceToward(hero, { x: 1, y: 0 }, true);
+        requireCheck(hero.facing === "right", "aim direction updates Rider facing");
+        requireCheck(riderFacingFrame("front") === 0 && riderFacingFrame("left") === 1 && riderFacingFrame("right") === 2, "Rider facing matches sheet frame indices");
+        requireCheck(SPRITE_SHEET_SIZE.width === 360 && SPRITE_SHEET_SIZE.height === 240 && SPRITE_SHEET_SIZE.scale === 5 && RIDER_FRAME_SIZE.width === 120 && RIDER_FRAME_SIZE.height === 240, "72×48 source sheets scale by five into three Rider frames");
+        requireCheck(getSpriteSheetUrl("BlazE")?.endsWith("/image/Blaze.png"), "BlazE resolves to the supplied Blaze sprite sheet");
+        requireCheck(EchoForms.BASE.minigameType === null && EchoForms.BLADE.minigameType === "SLIDER" && EchoForms.RANGE.minigameType === "RNG" && EchoForms.FLOW.minigameType === "TIMING" && EchoForms.SPEED.minigameType === "SPAM", "Echo forms expose their intended minigame roles");
+        requireCheck(CHARACTER_WEAPONS.ECHO_BLADE.minigameType === "SLIDER" && CHARACTER_WEAPONS.ACE.minigameType === "SLIDER" && CHARACTER_WEAPONS.ROSE.minigameType === "TIMING" && CHARACTER_WEAPONS.STRIKE.minigameType === "SPAM" && CHARACTER_WEAPONS.STAR_DRAGON_CLAW.minigameType === "TIMING", "Rider weapons map blade, timing, and speed kits to their intended minigames");
+        requireCheck(createFirearm("PISTOL").minigameType === "RNG" && createFirearm("RIFLE").minigameType === "RNG" && createFirearm("SHOTGUN").minigameType === "RNG", "BlazE firearm actions use RNG aim checks");
 
         requireCheck(evaluateAimState(hero, foes[1], 5, grid) === "red", "solid grid tile blocks aim");
         grid[2][1].blocksSight = false;
@@ -68,9 +82,19 @@ export async function runCombatSmokeTest() {
         const firearm = createFirearm("PISTOL");
         const firearmResult = director.resolveAction(
             hero, firearm, foes[1], director.heroMana, foes,
-            { rounds: 1, minigameResult: { multiplier: 1 } }
+            { rounds: 1, minigameResult: { multiplier: 1, text: "Smoke aim" } }
         );
-        requireCheck(firearmResult.success && foes[1].hp < 999, `firearm route applies damage and consumes ammunition (${JSON.stringify(firearmResult)})`);
+        requireCheck(firearmResult.success && foes[1].hp < 999 && firearmResult.shots[0].minigameResult.text === "Smoke aim", "firearm consumes the pre-resolved minigame result");
+        const hpBeforeMiss = foes[2].hp;
+        const missResult = director.resolveAction(hero, createFirearm("PISTOL"), foes[2], director.heroMana, foes, {
+            rounds: 1, minigameResult: { multiplier: 0, text: "Miss" }
+        });
+        requireCheck(missResult.success && foes[2].hp === hpBeforeMiss && !missResult.shots[0].hit, "firearm does not reroll a pre-resolved miss");
+        const resolvedPayload = { multiplier: 0.75, text: "Pre-resolved" };
+        const builtPayload = await buildPlayerAction(hero, { name: "Slider test", minigameType: "SLIDER" }, foes[0], grid, foes, { minigameResult: resolvedPayload });
+        requireCheck(builtPayload.minigameResult === resolvedPayload, "pre-resolved minigame payload avoids double prompts");
+        const reloadPayload = await buildPlayerAction(hero, firearm, foes[0], grid, foes, { mode: "reload" });
+        requireCheck(reloadPayload.minigameResult === null, "reload actions skip attack minigames");
 
         const manaBefore = director.heroMana.current;
         const spell = { name: "Smoke Spark", type: "Magic", element: "Lightning", basePower: 20, scope: "Single", range: 5, magicCost: 5 };
@@ -105,6 +129,9 @@ export async function runCombatSmokeTest() {
         const formDirector = new GameDirector();
         formDirector.initializeParty(["ECHO"]);
         const echo = formDirector.party[0];
+        echo.transform("BLADE");
+        const formPayload = await buildPlayerAction(echo, CHARACTER_WEAPONS.ECHO_HAMMER, foes[0], grid, foes);
+        requireCheck(formPayload.minigameType === "SLIDER", "Echo active form selects the matching action minigame");
         echo.transform("SPEED");
         const speedStats = JSON.stringify([echo.strength, echo.defense, echo.magic, echo.ward, echo.speed]);
         const forms = Object.keys(echo.forms);
@@ -132,7 +159,7 @@ export async function runCombatSmokeTest() {
         rescueDirector.clearLifecycleTimers();
         requireCheck(storyEvents.includes("rescue"), "rescue is reported to the StoryDirector hook");
 
-        return { passed: true, checks: 26, storyEvents };
+        return { passed: true, checks: 38, storyEvents };
     } finally {
         Math.random = originalRandom;
         director.clearLifecycleTimers();

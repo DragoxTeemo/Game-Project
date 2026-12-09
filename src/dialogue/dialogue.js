@@ -14,6 +14,7 @@ export const Backgrounds = {
     school_gate:   { color: "#1f2a44", label: "Swiftview High, front gate (afternoon)" },
     phone_call:    { color: "#1a1530", label: "Phone call" },
     meetup:        { color: "#13213a", label: "The usual meetup spot" },
+    digital_world: { color: "#101d2b", label: "Digital World" },
 };
 
 // Hub options disappear once visited; this checks whether all five are done
@@ -227,6 +228,25 @@ export const Scenes = {
         },
         { set: { intro_complete: true } },
         { end: "digital_world" },
+    ],
+
+    dungeon_first_entry: [
+        { bg: "digital_world" },
+        { show: "Cody", pos: "center" },
+        { speaker: "Cody", text: "We made it. Stay close while we find a safe route through the static." },
+        { end: "dungeon_entry" },
+    ],
+    combat_first_victory: [
+        { bg: "digital_world" },
+        { show: "Ethan", pos: "center" },
+        { speaker: "Ethan", text: "First Virus cleared. Keep your formation ready; there may be more ahead." },
+        { end: "combat_victory" },
+    ],
+    rescue_first_time: [
+        { bg: "digital_world" },
+        { show: "Cody", pos: "center" },
+        { speaker: "Cody", text: "We got separated. Catch your breath, regroup, and we will try again." },
+        { end: "rescue" },
     ],
 };
 

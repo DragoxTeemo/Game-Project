@@ -8,7 +8,7 @@
     <style>
         body { margin: 0; padding: 2rem; color: #f3f4f6; background: #111827; font: 16px/1.5 system-ui, sans-serif; }
         main { max-width: 960px; margin: auto; }
-        canvas { display: block; width: min(100%, 900px); height: auto; background: #1f2937; border: 1px solid #64748b; image-rendering: pixelated; }
+        canvas { display: block; max-width: 100%; height: auto; background: #1f2937; border: 1px solid #64748b; image-rendering: pixelated; }
         button { margin: .5rem .5rem .5rem 0; padding: .7rem 1rem; color: white; background: #1d4ed8; border: 1px solid #93c5fd; border-radius: .4rem; cursor: pointer; }
         button:disabled { opacity: .45; cursor: not-allowed; }
         button:focus-visible { outline: 3px solid #facc15; outline-offset: 3px; }
@@ -19,10 +19,11 @@
 <body>
 <main>
     <h1>Combat Debug Slice</h1>
-    <p>Placeholder roster and production combat smoke run. This is a developer harness, not the game entry screen.</p>
-    <canvas id="roster" width="900" height="260" aria-label="Rider and virus placeholder roster"></canvas>
+    <p>Production Rider and Virus sprite sheets with a playable combat smoke run. This is a developer harness, not the game entry screen.</p>
+    <canvas id="roster" width="1800" height="250" aria-label="Sprite sheets for Echo, Ace, BlazE, Rose, Strike, Star, Virion, Airborne, and Cytopath"></canvas>
     <h2>Playable encounter</h2>
-    <canvas id="battle" width="900" height="220" aria-label="Current combatants"></canvas>
+    <canvas id="battle" width="1560" height="260" aria-label="Current combatant sprites"></canvas>
+    <div id="minigame-overlay-container" role="region" aria-label="Attack minigame"></div>
     <div>
         <button id="start">Enter room</button>
         <button class="action" data-action="physical" disabled>Physical attack</button>
@@ -39,7 +40,7 @@
     <pre id="result" aria-live="polite">Ready.</pre>
 </main>
 <script type="module">
-    import { drawUnitPlaceholder } from "../UI/PlaceholderRenderer.js";
+    import { drawUnitSprite, preloadSpriteSheets } from "../UI/SpriteSheets.js";
     import { runCombatSmokeTest } from "./CombatDebugHarness.js";
     import { FoeArchetypes, FoeTiers } from "../data/foeConfig.js";
     import { GameDirector } from "../core/GameDirector.js";
@@ -55,12 +56,12 @@
     const canvas = document.getElementById("roster");
     const ctx = canvas.getContext("2d");
     const riders = ["Echo", "Ace", "BlazE", "Rose", "Strike", "Star"];
-    riders.forEach((codename, index) => drawUnitPlaceholder(ctx, { codename }, 70 + index * 125, 210, 12));
+    riders.forEach((codename, index) => drawUnitSprite(ctx, { codename }, index * 120, 5));
     const archetypes = [FoeArchetypes.VIRION, FoeArchetypes.AIRBORNE, FoeArchetypes.CYTOPATH];
-    const tiers = [FoeTiers.RED, FoeTiers.BLUE, FoeTiers.BLACK, FoeTiers.SILVER];
-    archetypes.forEach((archetype, index) => {
-        const tier = tiers[index % tiers.length];
-        drawUnitPlaceholder(ctx, { title: archetype.replace(/s$/, ""), archetype, tier }, 720 + (index % 2) * 90, 210 - Math.floor(index / 2) * 100, 12);
+    archetypes.forEach((archetype, index) => drawUnitSprite(ctx, { archetype }, 720 + index * 360, 5));
+    preloadSpriteSheets().then(() => {
+        riders.forEach((codename, index) => drawUnitSprite(ctx, { codename }, index * 120, 5));
+        archetypes.forEach((archetype, index) => drawUnitSprite(ctx, { archetype }, 720 + index * 360, 5));
     });
 
     let director = null;
@@ -80,21 +81,15 @@
 
     function renderBattle() {
         battleCtx.clearRect(0, 0, battleCanvas.width, battleCanvas.height);
-        battleCtx.fillStyle = "#64748b";
-        battleCtx.fillRect(0, 176, battleCanvas.width, 2);
         if (hero) {
-            drawUnitPlaceholder(battleCtx, hero, 180, 170, 16);
-            battleCtx.fillStyle = "#fff";
-            battleCtx.textAlign = "center";
-            battleCtx.fillText(`HP ${hero.hp}/${hero.maxHp}`, 180, 205);
+            drawUnitSprite(battleCtx, hero, 0, 10);
         }
         if (foe) {
-            drawUnitPlaceholder(battleCtx, foe, 680, 170, 16);
-            battleCtx.fillStyle = "#fff";
-            battleCtx.textAlign = "center";
-            battleCtx.fillText(`HP ${foe.hp}/${foe.maxHp}`, 680, 205);
+            drawUnitSprite(battleCtx, foe, 150, 10);
         }
     }
+
+    preloadSpriteSheets().then(renderBattle);
 
     function syncBattleUi(message = null) {
         const active = director?.gameState === "COMBAT";
@@ -199,7 +194,10 @@
         const random = Math.random;
         Math.random = () => 0;
         try {
-            activeDirector.inputManager.queueAction({ item, target: foe, rounds: 1, minigameResult: { multiplier: 1 } });
+            await activeDirector.inputManager.resolvePlayerTurn(hero, item, foe, activeDirector.grid, activeDirector.activeEnemies, {
+                rounds: 1,
+                aimDirection: { x: foe.x - hero.x, y: foe.y - hero.y }
+            });
             await activeDirector.processNextTurn();
             if (director !== activeDirector) return;
             if (activeDirector.gameState === "COMBAT" && activeDirector.turnQueue.length) await activeDirector.processNextTurn();

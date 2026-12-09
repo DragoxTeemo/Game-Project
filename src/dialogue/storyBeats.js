@@ -22,6 +22,8 @@
 export const StoryBeats = [
     // First step into the Digital World, right after the intro
     { on: "enterDungeon", scene: "dungeon_first_entry", after: "intro_departure" },
+    { on: "combatVictory", scene: "combat_first_victory" },
+    { on: "rescue", scene: "rescue_first_time" },
 
     // Campfires: one character moment per rest, in this order
     // { on: "campfire", scene: "campfire_gimbap" },

@@ -1,4 +1,6 @@
 import { DialogueSystem } from "./dialogue/dialogue.js";
+import { showTitleScreen } from "./UI/OpeningScreen.js";
+import { storyDirector } from "./dialogue/storySession.js";
 import {
     generateValidatedMacroMap,
     drawMacroMapVisual,
@@ -95,3 +97,16 @@ export function initApp() {
 }
 
 initApp();
+
+async function startNarrativeOpening() {
+    const choice = await showTitleScreen({ hasSave: false });
+    if (choice !== "new") return;
+    await storyDirector.playOnce("intro_opening");
+    await storyDirector.trigger("enterDungeon", { level: currentLevel });
+}
+
+startNarrativeOpening().catch(error => {
+    console.error("Unable to start the opening story:", error);
+    const { statusText } = getElements();
+    if (statusText) statusText.textContent = "The story could not start. You can still explore the map.";
+});

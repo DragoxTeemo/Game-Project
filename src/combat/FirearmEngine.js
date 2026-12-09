@@ -1,6 +1,6 @@
 import { MiniGameSystem } from "./minigame.js";
 import { CombatMath } from "./CombatMath.js";
-import { evaluateAimState, chebyshev } from "./tactics.js";
+import { evaluateAimState, chebyshev, setFacingFromAim } from "./tactics.js";
 import { reloadFirearm } from "./weapons.js";
 import { normalizeActionScope } from "./CombatAction.js";
 import { isAlive } from "../data/UnitState.js";
@@ -95,8 +95,9 @@ function safeDeductMagazine(weapon, spent) {
     return nextMag;
 }
 
-function resolveShot(attacker, weapon, target, grid, damageMult = 1) {
+function resolveShot(attacker, weapon, target, grid, damageMult = 1, preResolvedMinigame = null) {
     if (!isAlive(target)) return null;
+    setFacingFromAim(attacker, target);
 
     const aim = checkAim(attacker, target, weapon, grid, weapon?.range ?? 1);
     if (aim === "red") return null; // cannot see target
@@ -105,19 +106,23 @@ function resolveShot(attacker, weapon, target, grid, damageMult = 1) {
     const safeBasePower = toFiniteNonNegative(weapon?.basePower ?? weapon?.power, 0);
     const safeDamageMult = toFiniteNonNegative(damageMult, 1);
 
-    const roll = MiniGameSystem.runRNGHitCheck(safeAccuracy, aim === "yellow");
+    const roll = preResolvedMinigame && typeof preResolvedMinigame === "object"
+        ? preResolvedMinigame
+        : MiniGameSystem.runRNGHitCheck(safeAccuracy, aim === "yellow");
+    const multiplier = toFiniteNonNegative(roll.multiplier, 0);
     let damage = 0;
-    if (roll && roll.multiplier > 0) {
+    if (multiplier > 0) {
         const raw = CombatMath.calculatePhysicalDamage(attacker, target, safeBasePower);
         const fx = CombatMath.elementMultiplier(target, weapon?.element);
-        damage = CombatMath.applyDamage(target, Math.floor(raw * fx * safeDamageMult));
+        damage = CombatMath.applyDamage(target, Math.floor(raw * fx * safeDamageMult * multiplier));
     }
 
     return {
         target,
-        hit: Boolean(roll && roll.multiplier > 0),
+        hit: multiplier > 0,
         damage,
-        aim
+        aim,
+        minigameResult: { ...roll, multiplier, text: typeof roll.text === "string" ? roll.text : (multiplier > 0 ? "Hit!" : "Miss!") }
     };
 }
 
@@ -131,7 +136,7 @@ function resolveShot(attacker, weapon, target, grid, damageMult = 1) {
 export function executeFirearmAction(
     attacker,
     weapon,
-    { mode = "fire", target = null, rounds = 1, grid, enemies = [] } = {}
+    { mode = "fire", target = null, rounds = 1, grid, enemies = [], minigameResult = null } = {}
 ) {
     if (!weapon || typeof weapon !== "object") {
         return { success: false, reason: "no_weapon", roundsFired: 0, hits: 0, totalDamage: 0, shots: [], magRemaining: 0 };
@@ -216,7 +221,7 @@ export function executeFirearmAction(
             }
         }
 
-        const primaryShot = resolveShot(attacker, weapon, primary, grid, 1);
+        const primaryShot = resolveShot(attacker, weapon, primary, grid, 1, minigameResult);
         if (!primaryShot) {
             stopReason = !isAlive(primary) ? "no_target" : "no_sight";
             break;
@@ -229,7 +234,7 @@ export function executeFirearmAction(
             const secondaryMult = toFiniteNonNegative(weapon.secondaryMult, 0.6);
             for (const e of safeEnemies) {
                 if (e === primary || !isAlive(e) || chebyshev(e, primary) > 1) continue;
-                const s = resolveShot(attacker, weapon, e, grid, secondaryMult);
+                const s = resolveShot(attacker, weapon, e, grid, secondaryMult, minigameResult);
                 if (s) shots.push(s);
             }
         }

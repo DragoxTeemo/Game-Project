@@ -1,3 +1,5 @@
+import { getSpriteSheetUrl, riderFacingFrame } from "../UI/SpriteSheets.js";
+
 /**
  * ---------------------------------------------------------------------------
  * VISUAL NOVEL ENGINE
@@ -166,13 +168,10 @@ const VN_LAYOUT = `
     background: var(--void); font-family: var(--font-read); color: var(--ink); }
 .vn-bg { position: absolute; inset: 0; background-size: cover; background-position: center; }
 .vn-bg-label { position: absolute; top: 16px; left: 24px; font: 400 13px/18px var(--font-read); color: var(--ink-muted); }
-.vn-sprite { position: absolute; bottom: 190px; width: min(24vw, 240px); aspect-ratio: 3 / 4; transform: translateX(-50%); }
-.vn-sprite img { width: 100%; height: 100%; object-fit: contain; object-position: bottom; image-rendering: pixelated; }
+.vn-sprite { position: absolute; bottom: 190px; width: 120px; height: 240px; overflow: hidden; transform: translateX(-50%); image-rendering: pixelated; }
+.vn-sprite img { position: absolute; top: 0; width: 360px; height: 240px; max-width: none; image-rendering: pixelated; }
+.vn-sprite img.vn-portrait { width: 100%; height: 100%; object-fit: contain; object-position: bottom; }
 .vn-sprite.vn-dim { filter: brightness(0.5); }
-.vn-placeholder { height: 100%; box-sizing: border-box; border-bottom: 6px solid var(--speaker);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
-.vn-placeholder strong { font: 700 22px/26px var(--font-display); color: var(--speaker); }
-.vn-placeholder span { font: 400 13px/18px var(--font-read); color: var(--ink-muted); }
 .vn-dialogue { position: absolute; left: var(--space-6); right: var(--space-6); bottom: var(--space-6);
     max-width: 960px; margin: 0 auto; }
 .vn-dialogue.vn-narration { padding-top: 0; }
@@ -291,13 +290,20 @@ export class VNRenderer {
             // Dim whoever isn't talking (narration keeps everyone lit)
             if (speaker && speaker !== name) sprite.classList.add("vn-dim");
 
-            const src = this.characters[name]?.sprites?.[expr];
-            if (src) {
-                sprite.innerHTML = `<img src="${src}" alt="${name} (${expr})">`;
-            } else {
-                // No art yet: a labeled box so you can still see who's on screen
-                sprite.innerHTML = `<div class="bw-box vn-placeholder"><strong>${name}</strong><span>${expr}</span></div>`;
+            const customSprite = this.characters[name]?.sprites?.[expr];
+            const codename = this.characters[name]?.codename ?? name;
+            const src = customSprite ?? getSpriteSheetUrl(codename);
+            if (!src) continue;
+            const image = document.createElement("img");
+            image.src = src;
+            image.alt = "";
+            if (customSprite) image.classList.add("vn-portrait");
+            else {
+                const facing = pos === "left" ? "right" : pos === "right" ? "left" : "front";
+                image.style.left = `${-riderFacingFrame(facing) * 120}px`;
             }
+            image.onerror = () => image.remove();
+            sprite.appendChild(image);
             this.el.cast.appendChild(sprite);
         }
     }

@@ -1,6 +1,7 @@
 import { CombatMath } from "./CombatMath.js";
 import { isAlive } from "../data/UnitState.js";
 import { normalizeActionScope } from "./CombatAction.js";
+import { faceToward } from "../data/UnitFacing.js";
 
 function toFiniteNumber(value, fallback) {
     if (typeof value === "boolean" || value === null || value === undefined) {
@@ -11,6 +12,11 @@ function toFiniteNumber(value, fallback) {
     }
     const num = Number(value);
     return Number.isFinite(num) ? num : fallback;
+}
+
+/** Updates a unit's directional sprite frame from an explicit aim vector or target. */
+export function setFacingFromAim(unit, targetOrDirection, isDirection = false) {
+    return faceToward(unit, targetOrDirection, isDirection);
 }
 
 function extractCoords(pointOrEntity) {

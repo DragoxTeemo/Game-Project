@@ -1,3 +1,5 @@
+import { faceAlongMove } from "../data/UnitFacing.js";
+
 const DIRECTIONS = Object.freeze({
     arrowup: { x: 0, y: -1 }, w: { x: 0, y: -1 },
     arrowdown: { x: 0, y: 1 }, s: { x: 0, y: 1 },
@@ -46,6 +48,7 @@ export class PlayerControl {
             y: Math.max(0, Math.min(this.bounds?.height ?? Infinity, this.position.y + direction.y * this.step)),
         };
         if (!this.canMove(next)) return;
+        faceAlongMove(this.player, this.position, next);
         this.position = next;
         if (this.player) this.player.position = { ...next };
         this.onMove?.(this.position, this.player);

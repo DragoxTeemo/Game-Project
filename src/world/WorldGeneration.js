@@ -1,6 +1,7 @@
 import { createNoise2D } from '../../node_modules/simplex-noise/dist/esm/simplex-noise.js';
 import { createGameplaySession } from "./Gameplay.js";
 import { mountCombatHUD } from "../combat/CombatHUD.js";
+import { drawUnitSprite, preloadSpriteSheets } from "../UI/SpriteSheets.js";
 
 const noise2D = createNoise2D();
 
@@ -11,6 +12,7 @@ const macroBtn = document.getElementById('macroBtn');
 const microBtn = document.getElementById('microBtn');
 
 let noiseSeedOffset = Math.random() * 1000;
+let lastMicroRender = null;
 
 function carveGuaranteedPathways(grid, width, height) {
     const centerX = Math.floor(width / 2);
@@ -141,6 +143,7 @@ export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = c
         return;
     }
 
+    lastMicroRender = { grid, playerPosition, targetCanvas, targetCtx };
     const tileWidth = targetCanvas.width / grid.length;
     const tileHeight = targetCanvas.height / grid[0].length;
     const colors = {
@@ -169,21 +172,22 @@ export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = c
         : playerPosition ? [{ position: playerPosition, isActive: true }] : [];
 
     if (players.length > 0) {
-        const radius = Math.max(4, Math.min(tileWidth, tileHeight) * 0.3);
-        const playerColors = ["#00a8e8", "#e63946", "#2a9d8f", "#f4a261", "#9b5de5", "#f1c40f"];
-        players.forEach((player, index) => {
+        players.forEach(player => {
             const position = player.position || player;
-            if (!position || typeof position.x !== "number" || typeof position.y !== "number") return;
-            targetCtx.fillStyle = playerColors[index % playerColors.length];
-            targetCtx.strokeStyle = player.isActive ? "#fff" : "#222";
-            targetCtx.lineWidth = player.isActive ? 3 : 1;
-            targetCtx.beginPath();
-            targetCtx.arc(position.x, position.y, radius, 0, Math.PI * 2);
-            targetCtx.fill();
-            targetCtx.stroke();
+            if (!position || typeof position.x !== "number" || typeof position.y !== "number" || !player.unit) return;
+            drawUnitSprite(targetCtx, player.unit, position.x - 60, position.y - 240);
         });
     }
 }
+
+preloadSpriteSheets().then(() => {
+    if (lastMicroRender) drawMicroMapVisual(
+        lastMicroRender.grid,
+        lastMicroRender.playerPosition,
+        lastMicroRender.targetCanvas,
+        lastMicroRender.targetCtx
+    );
+});
 
 export function generateValidatedMacroMap(groupLevel = 1, maxAttempts = 120) {
     const safeLevel = Math.max(1, Number(groupLevel) || 1);
@@ -374,7 +378,7 @@ export function connectMicroMapToGameplay(
     controller.onMove = (position, player) => {
         const party = controller.director?.party;
         const positions = party?.length
-            ? party.map(member => ({ position: member.position, isActive: member === player }))
+            ? party.map(member => ({ unit: member, position: member.position, isActive: member === player }))
             : position;
         drawMicroMapVisual(grid, positions, targetCanvas, targetCtx);
         previousOnMove?.(position, player);
@@ -394,6 +398,7 @@ export function connectMicroMapToGameplay(
                 });
                 controller.position = { ...(controller.player?.position ?? position) };
                 drawMicroMapVisual(grid, director.party.map(member => ({
+                    unit: member,
                     position: member.position,
                     isActive: member === controller.player
                 })), targetCanvas, targetCtx);
@@ -449,6 +454,7 @@ export function createMicroMapGameplaySession(
     drawMicroMapVisual(
         grid,
         session.director.party.map((member, index) => ({
+            unit: member,
             position: member.position,
             isActive: index === 0
         })),
@@ -611,6 +617,7 @@ microBtn.addEventListener('click', () => {
         controller.player = character;
         controller.position = { ...character.position };
         drawMicroMapVisual(microGrid, director.party.map(member => ({
+            unit: member,
             position: member.position,
             isActive: member === character
         })));

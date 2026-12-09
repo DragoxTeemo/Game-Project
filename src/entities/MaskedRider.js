@@ -15,6 +15,7 @@ export class MaskedRider {
     constructor(id, registryData = {}) {
         const safeRegistry = registryData && typeof registryData === "object" ? registryData : {};
         this.id = id;
+        this.facing = "front";
         this.name = safeRegistry.name ?? id;
         this.codename = safeRegistry.codename ?? safeRegistry.name ?? id;
         this.level = 1;

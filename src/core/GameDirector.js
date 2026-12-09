@@ -6,10 +6,11 @@ import { executeWeaponAttack } from "../combat/weaponExecutionEngine.js";
 import { executeSpellCast } from "../combat/SpellExecutionEngine.js";
 import { executeFirearmAction, executeBasicAttack } from "../combat/FirearmEngine.js";
 import { getFoeBasicActions } from "../data/foeConfig.js";
-import { getReachableTiles, unitMovePoints } from "../combat/Pathfinding.js";
+import { getReachableTiles, getPathFacing, unitMovePoints } from "../combat/Pathfinding.js";
 import { createOpenGrid, placeUnits } from "../combat/Placement.js";
 import { isAlive, reviveUnit } from "../data/UnitState.js";
 import { PlayerInputManager } from "../combat/PlayerInputManager.js";
+import { setFacingFromAim } from "../combat/tactics.js";
 
 export class GameDirector {
     constructor({ storyDirector = null } = {}) {
@@ -174,6 +175,7 @@ export class GameDirector {
         const ok = getReachableTiles(this.grid, unit, unitMovePoints(unit), units, unit)
             .some(t => t.x === dest.x && t.y === dest.y);
         if (ok) {
+            unit.facing = getPathFacing(this.grid, { x: unit.x, y: unit.y }, dest, units, unit, unit.facing ?? "front");
             unit.x = dest.x;
             unit.y = dest.y;
             if (unit.position && typeof unit.position === "object") {
@@ -262,25 +264,29 @@ export class GameDirector {
     // (or type === "Magic"), whereas a CharacterWeapon or Firearm never carries magicCost.
     resolveAction(actor, item, target, manaPool, targetPool, extra = {}) {
         if (!item) return { success: false, reason: "No action item provided." };
+        if (extra.aimDirection) setFacingFromAim(actor, extra.aimDirection, true);
+        else if (target) setFacingFromAim(actor, target);
+        const resolvedItem = extra.minigameType !== undefined ? { ...item, minigameType: extra.minigameType } : item;
 
-        const isSpell = typeof item.magicCost === "number" || item.type === "Magic";
+        const isSpell = typeof resolvedItem.magicCost === "number" || resolvedItem.type === "Magic";
         if (isSpell) {
-            return executeSpellCast(actor, target, item, manaPool, targetPool, extra.minigameResult, this.grid);
+            return executeSpellCast(actor, target, resolvedItem, manaPool, targetPool, extra.minigameResult, this.grid);
         }
-        if (item.type === "FIREARM") {
-            return executeFirearmAction(actor, item, {
+        if (resolvedItem.type === "FIREARM") {
+            return executeFirearmAction(actor, resolvedItem, {
                 mode: extra.mode,
                 target,
                 rounds: extra.rounds,
                 grid: this.grid,
-                enemies: targetPool
+                enemies: targetPool,
+                minigameResult: extra.minigameResult
             });
         }
-        if (item.minigameType) {
+        if (resolvedItem.minigameType) {
             return executeWeaponAttack(
                 actor,
                 target,
-                item,
+                resolvedItem,
                 [],
                 this.grid,
                 targetPool,
@@ -288,7 +294,7 @@ export class GameDirector {
                 extra.minigameResult
             );
         }
-        return executeBasicAttack(actor, item, target, this.grid);
+        return executeBasicAttack(actor, resolvedItem, target, this.grid);
     }
 
     resolveCombatVictory() {

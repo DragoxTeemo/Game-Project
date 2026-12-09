@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = path.join(root, "src");
+const imageRoot = path.join(root, "image");
 const javascriptFiles = [];
 const importPattern = /(?:^\s*import\s*(?:[^;\n]*?\sfrom\s*)?|\bimport\s*\()(["'])(\.\.?\/[^"']+)\1/gm;
 
@@ -19,6 +20,18 @@ function collect(directory) {
 collect(sourceRoot);
 collect(path.join(root, "scripts"));
 let failures = 0;
+const spriteFiles = ["Echo.png", "Ace.png", "Blaze.png", "Rose.png", "Strike.png", "Star.png", "Demon_Basic.png", "Demon_Range.png", "Demon_Strong.png"];
+for (const file of spriteFiles) {
+    try {
+        const image = readFileSync(path.join(imageRoot, file));
+        if (image.toString("hex", 0, 8) !== "89504e470d0a1a0a" || image.readUInt32BE(16) !== 360 || image.readUInt32BE(20) !== 240) {
+            throw new Error("expected a 360×240 PNG sheet");
+        }
+    } catch (error) {
+        failures++;
+        console.error(`Sprite sheet ${file}: ${error.message}`);
+    }
+}
 
 for (const filename of javascriptFiles) {
     const result = spawnSync(process.execPath, ["--check", filename], { encoding: "utf8" });
@@ -50,4 +63,4 @@ for (const [, script] of debugHtml.matchAll(/<script\s+type="module"\s*>([\s\S]*
 }
 
 if (failures) process.exitCode = 1;
-else console.log(`Syntax and relative imports passed (${javascriptFiles.length} JavaScript files).`);
+else console.log(`Syntax, relative imports, and ${spriteFiles.length} sprite sheet dimensions passed (${javascriptFiles.length} JavaScript files).`);
