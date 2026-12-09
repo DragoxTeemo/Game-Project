@@ -1,4 +1,4 @@
-import { Elements } from "./elements.js";
+import { Elements } from "../data/elements.js";
 
 function toFiniteNumber(value, fallback) {
     if (typeof value === "boolean" || value === null || value === undefined) {
@@ -13,9 +13,14 @@ function toFiniteNumber(value, fallback) {
 
 function normalizeElementName(element) {
     if (!element) return Elements.PHYSICAL.name;
-    if (typeof element === "string") return element.trim() || Elements.PHYSICAL.name;
+    if (typeof element === "string") {
+        const name = element.trim();
+        if (!name) return Elements.PHYSICAL.name;
+        const knownNames = [...Object.values(Elements).map(value => value.name), "Earth", "Water", "Dark", "None"];
+        return knownNames.find(value => value.toLowerCase() === name.toLowerCase()) ?? name;
+    }
     if (typeof element === "object" && typeof element.name === "string") {
-        return element.name.trim() || Elements.PHYSICAL.name;
+        return normalizeElementName(element.name);
     }
     return Elements.PHYSICAL.name;
 }
@@ -25,6 +30,7 @@ export const CombatMath = {
         const safeStrength = Math.max(1, toFiniteNumber(attacker?.strength, 1));
         const safeDefense = Math.max(1, toFiniteNumber(defender?.defense, 1));
         const safePower = Math.max(0, toFiniteNumber(power, 0));
+        if (safePower <= 0) return 0;
         const safeVariance = Math.max(0, toFiniteNumber(variance, 0.1));
 
         const ratio = safeStrength / safeDefense;
@@ -37,6 +43,7 @@ export const CombatMath = {
         const safeMagic = Math.max(1, toFiniteNumber(attacker?.magic, 1));
         const safeWard = Math.max(1, toFiniteNumber(defender?.ward, 1));
         const safePower = Math.max(0, toFiniteNumber(power, 0));
+        if (safePower <= 0) return 0;
         const safeVariance = Math.max(0, toFiniteNumber(variance, 0.1));
 
         const ratio = safeMagic / safeWard;
@@ -85,8 +92,9 @@ export const CombatMath = {
         if (!target) return 0;
 
         const safeAmount = Math.max(0, toFiniteNumber(amount, 0));
-        const currentHp = Math.max(0, toFiniteNumber(target.hp, 0));
-        const nextHp = Math.max(0, currentHp - safeAmount);
+        const maxHp = Math.max(0, toFiniteNumber(target.maxHp ?? target.maxHP, Infinity));
+        const currentHp = Math.min(maxHp, Math.max(0, toFiniteNumber(target.hp, 0)));
+        const nextHp = Math.min(maxHp, Math.max(0, currentHp - safeAmount));
 
         target.hp = nextHp;
         if (target.hp === 0) {

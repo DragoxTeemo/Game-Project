@@ -1,5 +1,6 @@
 import { CombatMath } from "./CombatMath.js";
 import { isAlive } from "../data/UnitState.js";
+import { normalizeActionScope } from "./CombatAction.js";
 
 function toFiniteNumber(value, fallback) {
     if (typeof value === "boolean" || value === null || value === undefined) {
@@ -48,8 +49,9 @@ function normalizeObstacles(gridOrObstacles) {
                 if (!tile || typeof tile !== "object") continue;
                 const tx = typeof tile.x === "number" ? tile.x : x;
                 const ty = typeof tile.y === "number" ? tile.y : y;
-                const isSolid = Boolean(tile.isSolid || tile.blocksSight || tile.passable === false);
-                const isCover = Boolean(tile.isCover);
+                const isWallType = ["wall", "natural_wall"].includes(tile.type);
+                const isSolid = Boolean(tile.isSolid || tile.blocksSight || tile.passable === false || isWallType);
+                const isCover = Boolean(tile.isCover || tile.type === "scrap" || tile.type === "column");
                 if (isSolid || isCover) {
                     extracted.push({
                         x: tx,
@@ -121,11 +123,12 @@ function resolveEvasionModifier(target, explicitModifier) {
     }
 
     if (unitMod === 0) {
-        const label = `${target.name ?? ""} ${target.id ?? ""} ${target.form ?? ""} ${target.archetype ?? ""}`.toLowerCase();
-        if (label.includes("strike")) {
+        const identity = [target.name, target.id, target.form, target.archetype]
+            .filter(value => typeof value === "string").map(value => value.toLowerCase());
+        if (identity.some(value => value === "strike")) {
             unitMod -= 0.10;
         }
-        if (label.includes("rose")) {
+        if (identity.some(value => value === "rose")) {
             const roseStacks = Math.max(1, Math.min(4, toFiniteNumber(target.roseStacks ?? target.petalStacks, 4)));
             unitMod -= Math.min(0.20, roseStacks * 0.05);
         }
@@ -216,7 +219,8 @@ export function evaluateAimState(playerOrAttacker, targetOrPos, weaponOrRange, o
     }
 
     const maxRange = resolveMaxRange(weaponOrRange, Infinity);
-    const distance = Math.hypot(end.x - start.x, end.y - start.y);
+    // Grid range is measured in Chebyshev tiles, matching diagonal movement and cone targeting.
+    const distance = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y));
     if (distance > maxRange) {
         return "red"; // Out of range
     }
@@ -241,6 +245,11 @@ export function evaluateAimState(playerOrAttacker, targetOrPos, weaponOrRange, o
     if (hasSolidBlock) return "red";
     if (hasCover) return "yellow";
     return "white";
+}
+
+// Compatibility name used by FoeAI; uses the same Chebyshev range and grid LOS contract.
+export function sightState(source, target, gridOrObstacles = []) {
+    return evaluateAimState(source, target, Infinity, gridOrObstacles);
 }
 
 /**
@@ -294,14 +303,15 @@ export function executeAceGreatSword(
     aimDirection,
     grid,
     enemiesInRoom = [],
-    minigameMultiplier = 1.0
+    minigameMultiplier = 1.0,
+    weaponFallback = null
 ) {
-    const weapon = character?.weapon ?? character?.activeWeapon ?? null;
+    const weapon = character?.weapon ?? character?.activeWeapon ?? weaponFallback;
     if (!character || !weapon) {
         return { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
     }
 
-    const scope = weapon.scope ?? character.action?.scope ?? "AOE_CONE";
+    const scope = normalizeActionScope(weapon.scope ?? character.action?.scope ?? "AOE_CONE");
     if (scope !== "AOE_CONE" && scope !== "CONE_ADJACENT") {
         return { enemiesDamaged: 0, scrapDestroyed: 0, totalDamage: 0 };
     }
@@ -328,7 +338,7 @@ export function executeAceGreatSword(
 
         const tile = col[pos.y];
         if (tile && tile.type === "scrap" && !tile.isIndestructible) {
-            col[pos.y] = { type: "floor", isIndestructible: false, isCover: false };
+            col[pos.y] = { x: pos.x, y: pos.y, type: "floor", isIndestructible: false, isCover: false };
             hitResults.scrapDestroyed++;
         }
 

@@ -3,6 +3,7 @@ import { getReachableTiles, unitMovePoints } from "./Pathfinding.js";
 import { isAlive } from "../data/UnitState.js";
 import { MiniGameUIController } from "./MiniGameUIController.js";
 import { MiniGameSystem } from "./minigame.js";
+import { normalizeActionScope } from "./CombatAction.js";
 
 export const DIRECTIONS = {
     UP: { x: 0, y: -1 },
@@ -19,13 +20,15 @@ const isAxisDirection = d =>
 
 export function targetFor(item) {
     if (!item || typeof item !== "object") return "single_foe";
-    if (item.type === "Magic") {
-        return item.scope === "AOE" ? "none" : "single_foe";
+    const scope = normalizeActionScope(item.scope);
+    const isMagic = item.type === "Magic" || Number.isFinite(Number(item.magicCost));
+    if (isMagic && scope === "AOE") {
+        return "none";
     }
-    if (item.scope === "AOE_CONE") {
+    if (scope === "AOE_CONE") {
         return "direction";
     }
-    if (item.scope === "ALL_RANDOM") {
+    if (scope === "ALL_RANDOM") {
         return "none";
     }
     return "single_foe"; // SINGLE and CONE_ADJACENT (shotgun: picked foe plus neighbours)
@@ -156,7 +159,7 @@ export function previewAction(actor, action, ctx = {}, choice = {}) {
         const primary = getValidTargets(actor, action, ctx).find(t => t.unit === choice.target);
         if (!primary) return { valid: false, reason: "invalid_target", affected: [] };
         const affected = [primary];
-        if (item.scope === "CONE_ADJACENT") {
+        if (normalizeActionScope(item.scope) === "CONE_ADJACENT") {
             for (const e of enemies) {
                 if (e === primary.unit || !isAlive(e) || chebyshev(e, primary.unit) > 1) continue;
                 const aim = evaluateAimState(actor, e, item.range, grid);
@@ -189,7 +192,7 @@ export function previewAction(actor, action, ctx = {}, choice = {}) {
 
     // targeting "none"
     if (action.kind === "reload") return { valid: true, affected: [] };
-    if (item.scope === "ALL_RANDOM") { // rifle: random pick among foes she can see
+    if (normalizeActionScope(item.scope) === "ALL_RANDOM") { // rifle: random pick among foes she can see
         const affected = enemies
             .filter(isAlive)
             .map(unit => ({ unit, aim: evaluateAimState(actor, unit, item.range, grid) }))

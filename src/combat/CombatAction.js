@@ -5,7 +5,19 @@ export const ACTION_SCOPES = Object.freeze([
     "SINGLE_TARGET",
     "AOE",
     "AOE_CONE",
+    "CONE_ADJACENT",
+    "ALL_RANDOM",
 ]);
+
+// Both spellings are accepted for input; helpers should use these predicates.
+export function normalizeActionScope(scope) {
+    const normalized = normalizeStringEnum(scope, ACTION_SCOPES, "SINGLE");
+    return normalized === "SINGLE_TARGET" ? "SINGLE" : normalized;
+}
+
+export function isSingleTargetScope(scope) {
+    return normalizeActionScope(scope) === "SINGLE";
+}
 
 export const ACTION_ELEMENTS = Object.freeze([
     "Physical",
@@ -17,6 +29,7 @@ export const ACTION_ELEMENTS = Object.freeze([
     "Water",
     "Light",
     "Dark",
+    "Shadow",
     "None",
 ]);
 
@@ -81,7 +94,7 @@ export class CombatAction {
             ACTION_ELEMENTS,
             defaultElement
         );
-        const normalizedScope = normalizeStringEnum(scope, ACTION_SCOPES, "SINGLE");
+        const normalizedScope = normalizeActionScope(scope);
 
         // Guard against NaN/Infinity/negative values with safe defaults:
         // - range defaults to 1 (minimum 0 so melee/point-blank never goes negative)

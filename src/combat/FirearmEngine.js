@@ -1,7 +1,8 @@
 import { MiniGameSystem } from "./minigame.js";
 import { CombatMath } from "./CombatMath.js";
 import { evaluateAimState, chebyshev } from "./tactics.js";
-import { reloadFirearm } from "../data/weapons.js";
+import { reloadFirearm } from "./weapons.js";
+import { normalizeActionScope } from "./CombatAction.js";
 import { isAlive } from "../data/UnitState.js";
 
 function toFiniteNonNegative(value, fallback) {
@@ -39,7 +40,9 @@ function extractObstacles(grid, attacker, target) {
         for (let y = 0; y < col.length; y++) {
             const tile = col[y];
             if (!tile) continue;
-            const isBlockedTile = tile.blocksSight === true || tile.isObstacle === true || tile.passable === false;
+            const isBlockedTile = tile.blocksSight === true || tile.isObstacle === true || tile.passable === false ||
+                tile.type === "wall" || tile.type === "natural_wall";
+            const isCoverTile = tile.isCover === true || tile.type === "scrap" || tile.type === "column";
             const occupant = tile.occupant ?? tile.unit ?? null;
             const isBlockingOccupant =
                 occupant &&
@@ -48,7 +51,7 @@ function extractObstacles(grid, attacker, target) {
                 isAlive(occupant) &&
                 occupant.blocksSight === true;
 
-            if (isBlockedTile || isBlockingOccupant) {
+            if (isBlockedTile || isCoverTile || isBlockingOccupant) {
                 obstacles.push({ x: tile.x ?? x, y: tile.y ?? y, ...tile });
             }
         }
@@ -190,7 +193,8 @@ export function executeFirearmAction(
     for (let i = 0; i < want; i++) {
         let primary = null;
 
-        if (weapon.scope === "ALL_RANDOM") {
+        const scope = normalizeActionScope(weapon.scope);
+        if (scope === "ALL_RANDOM") {
             // Pool rebuilt every round: kills and visibility are re-checked each time.
             const pool = safeEnemies.filter(
                 (e) => isAlive(e) && checkAim(attacker, e, weapon, grid, weapon.range ?? 1) !== "red"
@@ -221,7 +225,7 @@ export function executeFirearmAction(
         spent++;
         shots.push(primaryShot);
 
-        if (weapon.scope === "CONE_ADJACENT") {
+        if (normalizeActionScope(weapon.scope) === "CONE_ADJACENT") {
             const secondaryMult = toFiniteNonNegative(weapon.secondaryMult, 0.6);
             for (const e of safeEnemies) {
                 if (e === primary || !isAlive(e) || chebyshev(e, primary) > 1) continue;

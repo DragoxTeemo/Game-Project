@@ -7,6 +7,11 @@ export class PlayerInputManager {
         this._activeResolution = Promise.resolve();
     }
 
+    queueAction(actionPayload) {
+        this.pendingAction = actionPayload && typeof actionPayload === "object" ? actionPayload : null;
+        return this.pendingAction;
+    }
+
     /**
      * Triggered by the UI when the player clicks an action button and selects a target.
      * Serializes concurrent calls and guarantees `isWaitingForInput` resets on error.

@@ -411,6 +411,8 @@ export const VisualNovel = {
                     view.onAdvance = view.onChoose = () => {};
                     fade.cover().then(() => {
                         view.destroy();
+                        return fade.reveal();
+                    }).then(() => {
                         resolve(step.result);
                     });
                     return;

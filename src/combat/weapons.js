@@ -1,4 +1,5 @@
-import { Elements } from "./elements.js";
+import { Elements } from "../data/elements.js";
+import { normalizeActionScope } from "./CombatAction.js";
 
 export const WeaponType = {
     MELEE_SWORD: "Greatsword",   // Ace and Echo Blade (Cone AOE)
@@ -29,7 +30,7 @@ export class CharacterWeapon {
         this.type = type;
         this.basePower = basePower;
         this.range = range;               // tiles
-        this.scope = scope;               // SINGLE or AOE_CONE
+        this.scope = normalizeActionScope(scope); // Canonical scope names, case-insensitive.
         this.minigameType = minigameType; // SLIDER, RNG, TIMING or SPAM
     }
 }
@@ -109,6 +110,24 @@ export function addReserve(firearm, amount) {
         ...firearm,
         reserve: currentReserve + safeAmount
     };
+}
+
+export function reloadFirearm(firearm) {
+    if (!firearm || typeof firearm !== "object") return { success: false, reason: "no_weapon" };
+    const capacity = Math.max(0, Number(firearm.magSize) || 0);
+    const current = Math.max(0, Number(firearm.mag) || 0);
+    const needed = Math.max(0, capacity - current);
+    if (needed === 0) return { success: false, reason: "full", roundsLoaded: 0 };
+    if (firearm.infiniteReserve || firearm.reserve === Infinity) {
+        firearm.mag = capacity;
+        return { success: true, roundsLoaded: needed, magRemaining: capacity };
+    }
+    const reserve = Math.max(0, Number(firearm.reserve) || 0);
+    if (reserve === 0) return { success: false, reason: "no_reserve", roundsLoaded: 0 };
+    const loaded = Math.min(needed, reserve);
+    firearm.mag = current + loaded;
+    firearm.reserve = reserve - loaded;
+    return { success: true, roundsLoaded: loaded, magRemaining: firearm.mag, reserveRemaining: firearm.reserve };
 }
 
 export const createBlazeArsenal = (rifleReserve, shotgunReserve) => ({

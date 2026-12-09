@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <title>Combat Debug Slice</title>
+    <style>
+        body { margin: 0; padding: 2rem; color: #f3f4f6; background: #111827; font: 16px/1.5 system-ui, sans-serif; }
+        main { max-width: 960px; margin: auto; }
+        canvas { display: block; width: min(100%, 900px); height: auto; background: #1f2937; border: 1px solid #64748b; image-rendering: pixelated; }
+        button { margin: .5rem .5rem .5rem 0; padding: .7rem 1rem; color: white; background: #1d4ed8; border: 1px solid #93c5fd; border-radius: .4rem; cursor: pointer; }
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        button:focus-visible { outline: 3px solid #facc15; outline-offset: 3px; }
+        pre { min-height: 4rem; padding: 1rem; background: #030712; white-space: pre-wrap; }
+        @media (max-width: 600px) { body { padding: 1rem; } button { width: 100%; min-height: 44px; } }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Combat Debug Slice</h1>
+    <p>Placeholder roster and production combat smoke run. This is a developer harness, not the game entry screen.</p>
+    <canvas id="roster" width="900" height="260" aria-label="Rider and virus placeholder roster"></canvas>
+    <h2>Playable encounter</h2>
+    <canvas id="battle" width="900" height="220" aria-label="Current combatants"></canvas>
+    <div>
+        <button id="start">Enter room</button>
+        <button class="action" data-action="physical" disabled>Physical attack</button>
+        <button class="action" data-action="firearm" disabled>Firearm</button>
+        <button class="action" data-action="spell" disabled>Lightning spell (5 MP)</button>
+        <button id="promptTurn" disabled>Request UIController turn</button>
+        <button id="attack-btn" disabled>Confirm prompted attack</button>
+        <button id="moveTile" disabled>Move to reachable tile</button>
+        <button id="rescue" disabled>Test defeat and rescue</button>
+    </div>
+    <pre id="battleStatus" aria-live="polite">Enter the room to begin.</pre>
+    <h2>Automated smoke test</h2>
+    <button id="run">Run combat turn smoke test</button>
+    <pre id="result" aria-live="polite">Ready.</pre>
+</main>
+<script type="module">
+    import { drawUnitPlaceholder } from "../UI/PlaceholderRenderer.js";
+    import { runCombatSmokeTest } from "./CombatDebugHarness.js";
+    import { FoeArchetypes, FoeTiers } from "../data/foeConfig.js";
+    import { GameDirector } from "../core/GameDirector.js";
+    import { createOpenGrid } from "./Placement.js";
+    import { CHARACTER_WEAPONS, createFirearm } from "./weapons.js";
+    import { StoryDirector } from "../dialogue/storyDirector.js";
+    import { UIController } from "../core/UIController.js";
+    import { evaluateAimState } from "./tactics.js";
+    import { fade } from "../UI/ScreenFade.js";
+
+    fade.reveal(0);
+
+    const canvas = document.getElementById("roster");
+    const ctx = canvas.getContext("2d");
+    const riders = ["Echo", "Ace", "BlazE", "Rose", "Strike", "Star"];
+    riders.forEach((codename, index) => drawUnitPlaceholder(ctx, { codename }, 70 + index * 125, 210, 12));
+    const archetypes = [FoeArchetypes.VIRION, FoeArchetypes.AIRBORNE, FoeArchetypes.CYTOPATH];
+    const tiers = [FoeTiers.RED, FoeTiers.BLUE, FoeTiers.BLACK, FoeTiers.SILVER];
+    archetypes.forEach((archetype, index) => {
+        const tier = tiers[index % tiers.length];
+        drawUnitPlaceholder(ctx, { title: archetype.replace(/s$/, ""), archetype, tier }, 720 + (index % 2) * 90, 210 - Math.floor(index / 2) * 100, 12);
+    });
+
+    let director = null;
+    let hero = null;
+    let foe = null;
+    let pistol = null;
+    let spark = null;
+    let storyDirector = null;
+    const battleCanvas = document.getElementById("battle");
+    const battleCtx = battleCanvas.getContext("2d");
+    const actionButtons = [...document.querySelectorAll(".action")];
+    const rescueButton = document.getElementById("rescue");
+    const promptButton = document.getElementById("promptTurn");
+    const confirmAttackButton = document.getElementById("attack-btn");
+    const moveTileButton = document.getElementById("moveTile");
+    const battleStatus = document.getElementById("battleStatus");
+
+    function renderBattle() {
+        battleCtx.clearRect(0, 0, battleCanvas.width, battleCanvas.height);
+        battleCtx.fillStyle = "#64748b";
+        battleCtx.fillRect(0, 176, battleCanvas.width, 2);
+        if (hero) {
+            drawUnitPlaceholder(battleCtx, hero, 180, 170, 16);
+            battleCtx.fillStyle = "#fff";
+            battleCtx.textAlign = "center";
+            battleCtx.fillText(`HP ${hero.hp}/${hero.maxHp}`, 180, 205);
+        }
+        if (foe) {
+            drawUnitPlaceholder(battleCtx, foe, 680, 170, 16);
+            battleCtx.fillStyle = "#fff";
+            battleCtx.textAlign = "center";
+            battleCtx.fillText(`HP ${foe.hp}/${foe.maxHp}`, 680, 205);
+        }
+    }
+
+    function syncBattleUi(message = null) {
+        const active = director?.gameState === "COMBAT";
+        actionButtons.forEach(button => { button.disabled = !active; });
+        rescueButton.disabled = !active;
+        promptButton.disabled = !active;
+        confirmAttackButton.disabled = !active;
+        moveTileButton.disabled = !active;
+        if (message) battleStatus.textContent = message;
+        else if (director) battleStatus.textContent = `State: ${director.gameState} · Shared mana: ${director.heroMana.current} MP`;
+        renderBattle();
+        if (director && hero) {
+            const nextActor = director.turnQueue.find(unit => unit.hp > 0 && !unit.isDefeated);
+            const aim = foe && foe.hp > 0 ? evaluateAimState(hero, foe, pistol?.range ?? 1, director.grid) : "red";
+            battleStatus.textContent = `${message ? `${message}\n` : ""}State: ${director.gameState} | Hero HP: ${hero.hp}/${hero.maxHp} | Virus HP: ${foe?.hp ?? 0}/${foe?.maxHp ?? 0} | Shared mana: ${director.heroMana.current} MP\nAim: ${aim} | Next actor: ${nextActor?.codename ?? nextActor?.title ?? "round rollover"}`;
+        }
+    }
+
+    document.getElementById("start").addEventListener("click", () => {
+        director?.clearLifecycleTimers();
+        const storyKey = `debug_${Date.now()}`;
+        const victoryScene = `${storyKey}_victory`;
+        const rescueScene = `${storyKey}_rescue`;
+        storyDirector = new StoryDirector({
+            scenes: {
+                [victoryScene]: [{ text: "The room is clear. The riders can continue." }, { end: "victory" }],
+                [rescueScene]: [{ text: "The team is rescued and returns to the map." }, { end: "rescue" }]
+            },
+            beats: [
+                { on: "combatVictory", scene: victoryScene },
+                { on: "rescue", scene: rescueScene }
+            ]
+        });
+        director = new GameDirector({ storyDirector });
+        director.initializeParty(["STRIKE"]);
+        hero = director.party[0];
+        hero.speed = 99;
+        hero.maxHp = hero.hp = 500;
+        hero.weapon = CHARACTER_WEAPONS.STRIKE;
+        foe = { title: "Virion", archetype: FoeArchetypes.VIRION, tier: FoeTiers.RED,
+            hp: 180, maxHp: 180, speed: 1, strength: 6, defense: 4, magic: 4, ward: 4,
+            xpReward: 100, faction: "villain", isDefeated: false, x: 0, y: 0 };
+        director.startCombat({ width: 7, height: 5, encounter: [foe] }, createOpenGrid(7, 5));
+        hero.x = 1; hero.y = 2; hero.position = { x: 1, y: 2 };
+        foe.x = 2; foe.y = 2; foe.position = { x: 2, y: 2 };
+        window.uiController = new UIController(director);
+        pistol = createFirearm("PISTOL");
+        spark = { name: "Spark", type: "Magic", element: "Lightning", basePower: 25, scope: "Single", range: 7, magicCost: 5 };
+        syncBattleUi("Room entered. Choose an action; the Virus responds after your turn.");
+    });
+
+    promptButton.addEventListener("click", async () => {
+        if (!director || director.gameState !== "COMBAT") return;
+        const activeDirector = director;
+        [...actionButtons, promptButton, moveTileButton, rescueButton].forEach(control => { control.disabled = true; });
+        confirmAttackButton.disabled = false;
+        battleStatus.textContent = "Waiting for the UIController attack confirmation...";
+        const random = Math.random;
+        Math.random = () => 0;
+        try {
+            await activeDirector.processNextTurn();
+            if (director !== activeDirector) return;
+            if (activeDirector.gameState === "COMBAT" && activeDirector.turnQueue.length) await activeDirector.processNextTurn();
+            if (director === activeDirector) syncBattleUi("UIController turn completed through PlayerInputManager and TurnInput.");
+        } catch (error) {
+            syncBattleUi(`Input error: ${error.message}`);
+        } finally {
+            Math.random = random;
+        }
+    });
+
+    moveTileButton.addEventListener("click", () => {
+        if (!director || director.gameState !== "COMBAT") return;
+        const choices = [
+            { x: hero.x + 1, y: hero.y }, { x: hero.x, y: hero.y - 1 },
+            { x: hero.x - 1, y: hero.y }, { x: hero.x, y: hero.y + 1 }
+        ];
+        const destination = choices.find(tile => director.moveUnit(hero, tile));
+        syncBattleUi(destination ? `Movement tile accepted: (${destination.x}, ${destination.y}).` : "No reachable tile available.");
+    });
+
+    rescueButton.addEventListener("click", () => {
+        if (!director || director.gameState !== "COMBAT") return;
+        hero.hp = 0;
+        hero.isDefeated = true;
+        director.checkPartyDefeatState();
+        syncBattleUi("Defeat entered rescue. The rescue scene is interactive; the timer returns the rider to the map.");
+        const activeDirector = director;
+        setTimeout(() => { if (director === activeDirector) syncBattleUi(); }, 3050);
+    });
+
+    actionButtons.forEach(button => button.addEventListener("click", async () => {
+        if (!director || director.gameState !== "COMBAT") return;
+        const activeDirector = director;
+        const kind = button.dataset.action;
+        const item = kind === "physical" ? CHARACTER_WEAPONS.STRIKE : kind === "firearm" ? pistol : spark;
+        if (kind === "spell" && !activeDirector.heroMana.canAfford(item.magicCost)) {
+            syncBattleUi("Not enough shared mana. Mana increases each round.");
+            return;
+        }
+        actionButtons.forEach(control => { control.disabled = true; });
+        const random = Math.random;
+        Math.random = () => 0;
+        try {
+            activeDirector.inputManager.queueAction({ item, target: foe, rounds: 1, minigameResult: { multiplier: 1 } });
+            await activeDirector.processNextTurn();
+            if (director !== activeDirector) return;
+            if (activeDirector.gameState === "COMBAT" && activeDirector.turnQueue.length) await activeDirector.processNextTurn();
+            if (director !== activeDirector) return;
+            syncBattleUi(`Resolved ${item.name}. ${activeDirector.gameState === "COMBAT" ? "The next hero action is ready." : `Encounter state: ${activeDirector.gameState}.`}`);
+            if (activeDirector.gameState === "FINISHER") setTimeout(() => { if (director === activeDirector) syncBattleUi(); }, 2050);
+            if (activeDirector.gameState === "CUTSCENE") setTimeout(() => { if (director === activeDirector) syncBattleUi(); }, 3050);
+        } catch (error) {
+            syncBattleUi(`Combat error: ${error.message}`);
+        } finally {
+            Math.random = random;
+        }
+    }));
+
+    syncBattleUi();
+
+    document.getElementById("run").addEventListener("click", async event => {
+        const button = event.currentTarget;
+        const output = document.getElementById("result");
+        button.disabled = true;
+        output.textContent = "Running combat, victory, and rescue checks…";
+        try {
+            const result = await runCombatSmokeTest();
+            output.textContent = `PASS · ${result.checks} checks\nStory events: ${result.storyEvents.join(", ")}`;
+        } catch (error) {
+            output.textContent = `FAIL\n${error.stack || error.message}`;
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>

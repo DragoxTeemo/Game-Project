@@ -1,4 +1,11 @@
 {
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "preview": "node scripts/preview.js",
+    "check": "node scripts/check.js",
+    "test:combat": "node scripts/combat-smoke.js"
+  },
   "dependencies": {
     "simplex-noise": "^4.0.3"
   }

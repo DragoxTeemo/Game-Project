@@ -1,4 +1,4 @@
-import { Elements } from "./elements.js";
+import { Elements } from "../data/elements.js";
 
 const ALL_STAR_ELEMENTS = Object.freeze([
     Elements.PHYSICAL?.name,

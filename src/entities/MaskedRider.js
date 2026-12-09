@@ -1,4 +1,4 @@
-import { Elements } from "./elements.js";
+import { Elements } from "../data/elements.js";
 
 function toFiniteNumber(value, fallback = 0) {
     if (typeof value === "boolean" || value === null || value === undefined) {
@@ -147,18 +147,8 @@ export class MaskedRider {
             console.log(`${this.codename} transformed into ${targetForm.formName || formKey}. Allowed elements updated.`);
         }
 
-        const changesStatsImmediately = (this.codename === "Star" || this.codename === "Echo");
-        if (changesStatsImmediately) {
-            this.updateAllStats();
-        } else {
-            this.statAccumulators.strength = this.strength / (toFiniteNumber(newAffinities.strength, 1.0) || 1.0);
-            this.statAccumulators.defense  = this.defense  / (toFiniteNumber(newAffinities.defense, 1.0) || 1.0);
-            this.statAccumulators.magic    = this.magic    / (toFiniteNumber(newAffinities.magic, 1.0) || 1.0);
-            this.statAccumulators.ward     = this.ward     / (toFiniteNumber(newAffinities.ward, 1.0) || 1.0);
-            this.statAccumulators.speed    = this.speed    / (toFiniteNumber(newAffinities.speed, 1.0) || 1.0);
-            this.maxHp = this.calculateMaxHpForLevel(this.level);
-            this.hp = Math.min(this.maxHp, Math.max(0, this.hp));
-        }
+        // Recalculate from stable base accumulators; never reconstruct them from rounded stats.
+        this.updateAllStats();
 
         return true;
     }

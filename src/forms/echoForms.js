@@ -1,5 +1,5 @@
-import { Elements } from "./elements.js";
-import { MiniGameSystem } from "./minigame.js";
+import { Elements } from "../data/elements.js";
+import { MiniGameSystem } from "../combat/minigame.js";
 
 const ECHO_COMBAT_ELEMENTS = Object.freeze([
     Elements.FIRE.name,

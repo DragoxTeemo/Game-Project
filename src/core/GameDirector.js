@@ -8,11 +8,11 @@ import { executeFirearmAction, executeBasicAttack } from "../combat/FirearmEngin
 import { getFoeBasicActions } from "../data/foeConfig.js";
 import { getReachableTiles, unitMovePoints } from "../combat/Pathfinding.js";
 import { createOpenGrid, placeUnits } from "../combat/Placement.js";
-import { isAlive } from "../data/UnitState.js";
+import { isAlive, reviveUnit } from "../data/UnitState.js";
 import { PlayerInputManager } from "../combat/PlayerInputManager.js";
 
 export class GameDirector {
-    constructor() {
+    constructor({ storyDirector = null } = {}) {
         this.party = [];
         this.benchedParty = [];
         this.activeEnemies = [];
@@ -31,6 +31,16 @@ export class GameDirector {
         this.pendingActor = null;
         this.awaitingHeroInput = false;
         this.inputManager = new PlayerInputManager();
+        this.storyDirector = storyDirector;
+    }
+
+    get heroManaPool() { return this.heroMana; }
+    set heroManaPool(pool) { this.heroMana = pool; }
+    get enemies() { return this.activeEnemies; }
+    set enemies(value) { this.activeEnemies = Array.isArray(value) ? value : []; }
+
+    startCombat(roomNode = null, grid = null) {
+        return this.transitionToCombat(roomNode, grid);
     }
 
     clearLifecycleTimers() {
@@ -88,6 +98,9 @@ export class GameDirector {
 
         this.activeEnemies.forEach(e => { e.faction = "villain"; });
         placeUnits(this.grid, this.party, this.activeEnemies);
+        [...this.party, ...this.activeEnemies].forEach(unit => {
+            if (Number.isFinite(unit.x) && Number.isFinite(unit.y)) unit.position = { x: unit.x, y: unit.y };
+        });
 
         if (token === this.transitionToken) {
             this.advanceRound();
@@ -123,6 +136,7 @@ export class GameDirector {
         if (this.combatEnded || this.gameState !== "COMBAT" || this.awaitingHeroInput) {
             return null;
         }
+        const turnToken = this.transitionToken;
 
         let actor = this.pendingActor && isAlive(this.pendingActor)
             ? this.pendingActor
@@ -136,6 +150,9 @@ export class GameDirector {
         if (!actor) return null;
 
         const completed = await this.dispatchActorTurn(actor);
+        if (turnToken !== this.transitionToken || this.gameState !== "COMBAT") {
+            return actor;
+        }
         if (!completed) {
             return actor;
         }
@@ -159,12 +176,16 @@ export class GameDirector {
         if (ok) {
             unit.x = dest.x;
             unit.y = dest.y;
+            if (unit.position && typeof unit.position === "object") {
+                unit.position = { x: dest.x, y: dest.y };
+            }
         }
         return ok;
     }
 
     async dispatchActorTurn(actor) {
         if (actor.faction === "hero") {
+            const dispatchToken = this.transitionToken;
             let q = this.getQueuePlayerAction(actor);
             if (!q) {
                 this.pendingActor = actor;
@@ -173,6 +194,7 @@ export class GameDirector {
                     const ui = typeof window !== "undefined" ? window.uiController : null;
                     if (ui && typeof ui.promptPlayerAction === "function") {
                         const uiResult = await ui.promptPlayerAction(actor, this.grid, this.activeEnemies);
+                        if (dispatchToken !== this.transitionToken || this.gameState !== "COMBAT" || !isAlive(actor)) return false;
                         q = this.getQueuePlayerAction(actor) ?? uiResult ?? null;
                     }
                 } finally {
@@ -180,6 +202,7 @@ export class GameDirector {
                 }
             }
 
+            if (dispatchToken !== this.transitionToken || this.gameState !== "COMBAT" || !isAlive(actor)) return false;
             if (!q) {
                 // Keep actor pending so the next turn tick resumes this hero instead of skipping them.
                 this.pendingActor = actor;
@@ -273,6 +296,7 @@ export class GameDirector {
         this.transitionToken++;
         if (!this.activeEnemies.length) return;
 
+        const completedRoom = this.activeRoomNode;
         const pool = this.activeEnemies.reduce((s, e) => s + (e.xpReward || 0), 0);
         distributeAdjustedEXP(pool, this.party, this.benchedParty);
         this.activeEnemies = [];
@@ -286,6 +310,11 @@ export class GameDirector {
         this.heroMana.reset();
         this.villainMana.reset();
         this.updateGroupLevel();
+        this.storyDirector?.trigger?.("combatVictory", {
+            level: this.currentGroupLevel,
+            party: this.party,
+            room: completedRoom
+        })?.catch?.(error => console.error("Story transition failed:", error));
     }
 
     checkPartyDefeatState() {
@@ -301,6 +330,10 @@ export class GameDirector {
         const token = ++this.transitionToken;
 
         this.gameState = "CUTSCENE";
+        this.storyDirector?.trigger?.("rescue", {
+            level: this.currentGroupLevel,
+            party: this.party
+        })?.catch?.(error => console.error("Rescue story failed:", error));
         this.activeEnemies = [];
         this.turnQueue = [];
         this.pendingActor = null;
@@ -312,9 +345,7 @@ export class GameDirector {
                 return;
             }
             this.party.forEach(r => {
-                const safeMaxHp = Number.isFinite(r.maxHp) && r.maxHp > 0 ? r.maxHp : 1;
-                r.hp = Math.max(1, Math.floor(safeMaxHp * 0.25));
-                r.isDefeated = false;
+                if (!isAlive(r)) reviveUnit(r);
             });
             this.gameState = "MAP_EXPLORATION";
             this.combatEnded = false;

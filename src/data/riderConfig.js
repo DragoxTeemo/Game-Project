@@ -1,6 +1,6 @@
 import { Elements } from "./elements.js";
-import { StarForms } from "./aliceForms.js";
-import { EchoForms } from "./echoForms.js";
+import { StarForms } from "../forms/aliceForms.js";
+import { EchoForms } from "../forms/echoForms.js";
 
 const DEFAULT_STAT_AFFINITIES = Object.freeze({
     strength: 1.0,

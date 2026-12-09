@@ -1,5 +1,6 @@
-import { createNoise2D } from 'https://cdn.jsdelivr.net/npm/simplex-noise@4.0.1/+esm';
+import { createNoise2D } from '../../node_modules/simplex-noise/dist/esm/simplex-noise.js';
 import { createGameplaySession } from "./Gameplay.js";
+import { mountCombatHUD } from "../combat/CombatHUD.js";
 
 const noise2D = createNoise2D();
 
@@ -350,7 +351,9 @@ export function connectMicroMapToGameplay(
     const width = grid.length * tileWidth;
     const height = grid[0].length * tileHeight;
     controller.bounds = { width, height };
+    controller.grid = grid;
     controller.canMove = ({ x, y }) => {
+        if (controller.director?.gameState !== "MAP_EXPLORATION") return false;
         const minX = Math.floor((x - collisionRadius) / tileWidth);
         const maxX = Math.floor((x + collisionRadius) / tileWidth);
         const minY = Math.floor((y - collisionRadius) / tileHeight);
@@ -375,6 +378,29 @@ export function connectMicroMapToGameplay(
             : position;
         drawMicroMapVisual(grid, positions, targetCanvas, targetCtx);
         previousOnMove?.(position, player);
+    };
+    const previousOnInteract = controller.onInteract;
+    controller.onInteract = (player, position) => {
+        previousOnInteract?.(player, position);
+        const director = controller.director;
+        if (!director || director.gameState !== "MAP_EXPLORATION") return;
+        const explorationPositions = director.party.map(member => member.position ? { ...member.position } : null);
+        director.startCombat({ width: grid.length, height: grid[0].length, grid }, grid);
+        mountCombatHUD(director, {
+            actor: controller.player,
+            onReturn: () => {
+                director.party.forEach((member, index) => {
+                    if (explorationPositions[index]) member.position = explorationPositions[index];
+                });
+                controller.position = { ...(controller.player?.position ?? position) };
+                drawMicroMapVisual(grid, director.party.map(member => ({
+                    position: member.position,
+                    isActive: member === controller.player
+                })), targetCanvas, targetCtx);
+                if (statusText) statusText.textContent = "Combat ended. Explore the area with WASD; press E to enter another encounter.";
+            }
+        });
+        if (statusText) statusText.textContent = "Encounter started. Choose a combat action below.";
     };
     drawMicroMapVisual(grid, controller.position, targetCanvas, targetCtx);
     return controller;

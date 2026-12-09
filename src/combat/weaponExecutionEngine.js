@@ -3,6 +3,7 @@ import { CombatAction } from "./CombatAction.js";
 import { CombatMath } from "./CombatMath.js";
 import { evaluateAimState, calculateHitProb, executeAceGreatSword } from "./tactics.js";
 import { isAlive } from "../data/UnitState.js";
+import { normalizeActionScope } from "./CombatAction.js";
 
 function toFiniteNonNegative(value, fallback) {
     if (typeof value === "boolean" || value === null || value === undefined) {
@@ -85,7 +86,8 @@ export function executeWeaponAttack(
         return { success: false, reason: "no_origin" };
     }
 
-    const isCone = weapon.scope === "AOE_CONE";
+    const normalizedScope = normalizeActionScope(weapon.scope);
+    const isCone = normalizedScope === "AOE_CONE" || normalizedScope === "CONE_ADJACENT";
     let aimState = "white";
     const aimWeapon = buildAimWeapon(weapon);
     const obstacleList = Array.isArray(obstacles) ? obstacles : [];
@@ -134,7 +136,8 @@ export function executeWeaponAttack(
             aimDirection,
             grid,
             enemiesInRoom,
-            multiplier
+            multiplier,
+            weapon
         );
         hit = multiplier > 0 && (hitResults.enemiesDamaged > 0 || hitResults.scrapDestroyed > 0);
     } else if (multiplier > 0 && Math.random() <= calculateHitProb(attacker, primaryTarget)) {
@@ -155,7 +158,7 @@ export function executeWeaponAttack(
         "Physical",
         elementName,
         basePower,
-        weapon.scope,
+        normalizedScope,
         range
     );
 
