@@ -24,11 +24,11 @@ export const StoryBeats = [
     { on: "enterDungeon", scene: "dungeon_first_entry", after: "intro_departure" },
 
     // Campfires: one character moment per rest, in this order
-    { on: "campfire", scene: "campfire_gimbap" },
-    { on: "campfire", scene: "campfire_rebecca_alice", after: "campfire_gimbap", needs: ["Rebecca", "Alice"] },
-    { on: "campfire", scene: "campfire_kira_jj",       after: "campfire_gimbap", needs: ["Kira", "JJ"], minLevel: 5 },
-    { on: "campfire", scene: "campfire_ethan_alice",   after: "campfire_rebecca_alice", needs: ["Ethan", "Alice"], minLevel: 10 },
+    // { on: "campfire", scene: "campfire_gimbap" },
+    // { on: "campfire", scene: "campfire_rebecca_alice", after: "campfire_gimbap", needs: ["Rebecca", "Alice"] },
+    // { on: "campfire", scene: "campfire_kira_jj",       after: "campfire_gimbap", needs: ["Kira", "JJ"], minLevel: 5 },
+    // { on: "campfire", scene: "campfire_ethan_alice",   after: "campfire_rebecca_alice", needs: ["Ethan", "Alice"], minLevel: 10 },
 
     // The first full-party defeat gets a real scene; later ones use the short random lines
-    { on: "rescue", scene: "rescue_first_time" },
+    // { on: "rescue", scene: "rescue_first_time" },
 ];
