@@ -4,7 +4,8 @@ export const RIDER_FACING_FRAME = Object.freeze({ front: 0, left: 1, right: 2 })
 
 const SHEET_FILES = Object.freeze({
     Echo: "Echo.png", Ace: "Ace.png", BlazE: "Blaze.png", Rose: "Rose.png", Strike: "Strike.png", Star: "Star.png",
-    Virions: "Demon_Basic.png", Airbornes: "Demon_Range.png", Cytopaths: "Demon_Strong.png",
+    Virion: "Demon_Basic.png", Virions: "Demon_Basic.png", Airborne: "Demon_Range.png", Airbornes: "Demon_Range.png",
+    Cytopath: "Demon_Strong.png", Cytopaths: "Demon_Strong.png",
 });
 const SHEET_URLS = Object.freeze(Object.fromEntries(
     Object.entries(SHEET_FILES).map(([key, file]) => [key, new URL(`../../image/${file}`, import.meta.url).href])

@@ -336,16 +336,17 @@ export class GameDirector {
         const token = ++this.transitionToken;
 
         this.gameState = "CUTSCENE";
-        this.storyDirector?.trigger?.("rescue", {
+        const rescueStory = this.storyDirector?.trigger?.("rescue", {
             level: this.currentGroupLevel,
-            party: this.party
-        })?.catch?.(error => console.error("Rescue story failed:", error));
+            party: this.party,
+            fullParty: true
+        });
         this.activeEnemies = [];
         this.turnQueue = [];
         this.pendingActor = null;
         this.awaitingHeroInput = false;
 
-        this.rescueTimerId = setTimeout(() => {
+        const finishRescue = () => {
             this.rescueTimerId = null;
             if (token !== this.transitionToken || this.gameState !== "CUTSCENE") {
                 return;
@@ -355,7 +356,18 @@ export class GameDirector {
             });
             this.gameState = "MAP_EXPLORATION";
             this.combatEnded = false;
-        }, 3000);
+        };
+        this.rescueTimerId = setTimeout(finishRescue, rescueStory?.then ? 120000 : 3000);
+        if (rescueStory?.then) {
+            Promise.resolve(rescueStory).then(() => {
+                if (this.rescueTimerId !== null) clearTimeout(this.rescueTimerId);
+                finishRescue();
+            }, error => {
+                console.error("Rescue story failed:", error);
+                if (this.rescueTimerId !== null) clearTimeout(this.rescueTimerId);
+                finishRescue();
+            });
+        }
     }
 
     checkEnemyDefeatState() {

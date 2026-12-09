@@ -38,6 +38,10 @@
         button:hover { background: #444; }
         button:focus-visible, a:focus-visible { outline: 3px solid #facc15; outline-offset: 3px; }
         a { color: #9cc8ff; }
+        #safehousePanel { width: min(700px, 100%); margin: 1rem 0; padding: 1rem; box-sizing: border-box; border: 1px solid #555; border-radius: 8px; background: #292929; }
+        #safehousePanel h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
+        #inventoryStatus { min-height: 1.4em; }
+        .safehouse-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
     </style>
 </head>
 <body>
@@ -48,6 +52,17 @@
         <button id="macroBtn">Generate World Map (Macro)</button>
         <button id="microBtn">Generate Area Map (Micro)</button>
     </div>
+    <section id="safehousePanel" aria-labelledby="safehouseTitle">
+        <h2 id="safehouseTitle">Campfire and supplies</h2>
+        <p id="inventoryStatus" aria-live="polite">Supplies are ready.</p>
+        <div class="safehouse-actions">
+            <button id="restBtn" type="button">Rest and talk</button>
+            <button id="rifleAmmoBtn" type="button">Craft rifle ammo</button>
+            <button id="shotgunAmmoBtn" type="button">Craft shotgun shells</button>
+            <button id="stewBtn" type="button">Cook vitality stew</button>
+            <button id="useFoodBtn" type="button">Use healing food</button>
+        </div>
+    </section>
     <p><a href="/src/combat/debug.html">Open Combat Debug Slice</a></p>
     <script type="module" src="/src/main.js"></script>
 </body>

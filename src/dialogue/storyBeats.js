@@ -23,14 +23,11 @@ export const StoryBeats = [
     // First step into the Digital World, right after the intro
     { on: "enterDungeon", scene: "dungeon_first_entry", after: "intro_departure" },
     { on: "combatVictory", scene: "combat_first_victory" },
-    { on: "rescue", scene: "rescue_first_time" },
+    { on: "rescue", scene: "rescue_first_time", when: (_flags, context) => context.fullParty === true },
 
-    // Campfires: one character moment per rest, in this order
-    // { on: "campfire", scene: "campfire_gimbap" },
-    // { on: "campfire", scene: "campfire_rebecca_alice", after: "campfire_gimbap", needs: ["Rebecca", "Alice"] },
-    // { on: "campfire", scene: "campfire_kira_jj",       after: "campfire_gimbap", needs: ["Kira", "JJ"], minLevel: 5 },
-    // { on: "campfire", scene: "campfire_ethan_alice",   after: "campfire_rebecca_alice", needs: ["Ethan", "Alice"], minLevel: 10 },
-
-    // The first full-party defeat gets a real scene; later ones use the short random lines
-    // { on: "rescue", scene: "rescue_first_time" },
+    // One campfire conversation is queued for each rest, in order.
+    { on: "campfire", scene: "safehouse_campfire" },
+    { on: "campfire", scene: "campfire_rebecca_alice", after: "safehouse_campfire", needs: ["Rebecca", "Alice"] },
+    { on: "campfire", scene: "campfire_kira_jj", after: "campfire_rebecca_alice", needs: ["Kira", "JJ"] },
+    { on: "campfire", scene: "campfire_ethan_alice", after: "campfire_kira_jj", needs: ["Ethan", "Alice"] },
 ];

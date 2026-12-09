@@ -181,6 +181,7 @@ const VN_LAYOUT = `
 .vn-prompt { margin: 0 0 var(--space-3); text-align: center; font: 700 22px/28px var(--font-display);
     text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); }
 .vn-notify { position: absolute; top: var(--space-8); left: 0; right: 0; text-align: center; }
+.vn-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 `;
 
 const SPRITE_X = { left: "20%", center: "50%", right: "80%" };
@@ -213,11 +214,16 @@ export class VNRenderer {
 
         this.root = document.createElement("div");
         this.root.className = "vn-root";
+        this.root.setAttribute("role", "dialog");
+        this.root.setAttribute("aria-modal", "true");
+        this.root.setAttribute("aria-label", "Story scene");
+        this.root.tabIndex = -1;
         this.root.innerHTML = `
             <div class="vn-bg"><div class="vn-bg-label"></div></div>
             <div class="vn-cast"></div>
             <div class="vn-notify"></div>
             <div class="vn-choices"></div>
+            <div class="vn-sr-only" aria-live="polite" aria-atomic="true"></div>
             <div class="vn-dialogue bw-dialogue">
                 <div class="bw-nameplate"><span></span></div>
                 <div class="bw-box">
@@ -240,13 +246,23 @@ export class VNRenderer {
             name: this.root.querySelector(".bw-nameplate span"),
             text: this.root.querySelector(".bw-dialogue__text"),
             next: this.root.querySelector(".bw-advance"),
+            announcer: this.root.querySelector("[aria-live]")
         };
+        this.root.focus();
 
         this.handleClick = (e) => {
             if (this.choosing || e.target.closest(".bw-choice")) return;
             this.onAdvance();
         };
         this.handleKey = (e) => {
+            if (e.key === "Escape") {
+                e.preventDefault();
+                if (!this.choosing) {
+                    if (this.isTyping) this.finishTyping();
+                    else this.onAdvance();
+                }
+                return;
+            }
             if (this.choosing) {
                 const buttons = [...this.el.choices.querySelectorAll(".bw-choice")];
                 const n = parseInt(e.key, 10);
@@ -313,6 +329,7 @@ export class VNRenderer {
         if (type === "notify") {
             this.el.notify.innerHTML = `<div class="bw-notify"><span></span></div>`;
             this.el.notify.querySelector("span").textContent = text;
+            this.el.announcer.textContent = `Notification: ${text}`;
             this.fullText = this.el.text.textContent;
             this.el.next.style.visibility = "visible";
             return;
@@ -324,6 +341,7 @@ export class VNRenderer {
         this.el.dialogue.style.setProperty("--speaker", color);
         this.el.dialogue.querySelector(".bw-nameplate").style.color = textOn(color);
         this.el.name.textContent = speaker ?? "";
+        this.el.announcer.textContent = speaker ? `${speaker}: ${text}` : text;
         this.el.text.classList.toggle("bw-dialogue__text--narration", !speaker);
         this.typeOut(text);
     }
@@ -367,6 +385,7 @@ export class VNRenderer {
             p.textContent = prompt;
             this.el.choices.appendChild(p);
         }
+        this.el.announcer.textContent = `${prompt ? `${prompt}. ` : "Choose an option. "}${options.map((label, i) => `${i + 1}: ${label}`).join(". ")}`;
         const list = document.createElement("ul");
         list.className = "bw-choices";
         options.forEach((label, i) => {
@@ -380,6 +399,7 @@ export class VNRenderer {
             list.appendChild(li);
         });
         this.el.choices.appendChild(list);
+        list.querySelector("button")?.focus();
     }
 
     clearChoices() {
