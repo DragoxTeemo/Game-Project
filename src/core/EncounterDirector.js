@@ -1,66 +1,282 @@
-import { Virus, MasterFoeRegistry } from "./foes.js";
+import { isAlive } from "../data/UnitState.js";
+import { FoeAIController } from "../combat/FoeAI.js";
+import { executeWeaponAttack } from "../combat/weaponExecutionEngine.js";
+import { executeSpellCast } from "../combat/SpellExecutionEngine.js";
+import { executeFirearmAttack, reloadFirearm } from "../combat/FirearmEngine.js";
 
-export function calculateGroupAverageLevel(party) {
-    if (!party || party.length === 0) return 1;
-    let totalLevel = party.reduce((sum, rider) => sum + (rider.level || 1), 0);
-    return Math.max(1, Math.round(totalLevel / party.length));
-}
+export class GameDirector {
+    constructor(config = {}) {
+        this.grid = config.grid ?? [];
+        this.obstacles = config.obstacles ?? [];
+        this.party = Array.isArray(config.party) ? config.party : [];
+        this.enemies = Array.isArray(config.enemies) ? config.enemies : [];
+        this.heroManaPool = config.heroManaPool ?? null;
+        this.foeManaPool = config.foeManaPool ?? null;
+        this.inputManager = config.inputManager ?? null;
+        this.uiController = config.uiController ?? null;
+        this.encounterDirector = config.encounterDirector ?? null;
 
-export function distributeAdjustedEXP(party, totalXpPool) {
-    let avgLevel = calculateGroupAverageLevel(party);
+        this.combatId = 0;
+        this.inCombat = false;
+        this.turnQueue = [];
+        this.currentActor = null;
+        this._activeTimers = new Set();
+        this._pendingInputPromise = null;
+    }
 
-    party.forEach(rider => {
-        let levelDiff = (rider.level || 1) - avgLevel;
-        let multiplier = 1.0;
+    _scheduleTimer(callback, delayMs) {
+        const expectedCombatId = this.combatId;
+        const timerId = setTimeout(() => {
+            this._activeTimers.delete(timerId);
+            if (!this.inCombat || this.combatId !== expectedCombatId) return;
+            callback();
+        }, delayMs);
+        this._activeTimers.add(timerId);
+        return timerId;
+    }
 
-        if (levelDiff > 0) {
-            multiplier = Math.max(0.2, 1.0 - (levelDiff * 0.05)); // High outlier penalty
-        } else if (levelDiff < 0) {
-            multiplier = Math.min(2.0, 1.0 + (Math.abs(levelDiff) * 0.1)); // low outlier boost
+    clearPendingTimers() {
+        for (const timerId of this._activeTimers) {
+            clearTimeout(timerId);
+        }
+        this._activeTimers.clear();
+    }
+
+    startCombat({ grid, obstacles, party, enemies } = {}) {
+        this.clearPendingTimers();
+        this.combatId += 1;
+        this.inCombat = true;
+        this._pendingInputPromise = null;
+
+        if (grid) this.grid = grid;
+        if (obstacles) this.obstacles = obstacles;
+        if (Array.isArray(party)) this.party = party;
+        if (Array.isArray(enemies)) this.enemies = enemies;
+
+        this.buildTurnQueue();
+    }
+
+    endCombat() {
+        this.clearPendingTimers();
+        this.inCombat = false;
+        this.currentActor = null;
+        this._pendingInputPromise = null;
+    }
+
+    buildTurnQueue() {
+        const living = [...this.party, ...this.enemies].filter(isAlive);
+        this.turnQueue = living.sort((a, b) => (Number(b.speed) || 0) - (Number(a.speed) || 0));
+        return this.turnQueue;
+    }
+
+    getQueuePlayerAction() {
+        if (this.inputManager && typeof this.inputManager.consumeAction === "function") {
+            return this.inputManager.consumeAction();
+        }
+        return null;
+    }
+
+    promptPlayerAction(actor, ctx) {
+        if (this._pendingInputPromise) {
+            return this._pendingInputPromise;
         }
 
-        let finalExp = Math.floor(totalXpPool * multiplier);
-        if (typeof rider.gainXp === "function") {
-            rider.gainXp(finalExp);
-        }
-    });
-}
-
-export class EncounterDirector {
-    static generateRoomEncounter(groupAverageLevel) {
-        let threatBudget = Math.floor(2 + groupAverageLevel * 0.55);
-        let spawnedEnemies = [];
-
-        //Automatically flattened MasterFoeRegistry into a dynamic spawn list
-        let enemyRegistry = [];
-        for (let [archetype, archData] of Object.entries(MasterFoeRegistry)) {
-            for (let [tier, tierData] of Object.entries(archData.tiers)) {
-                enemyRegistry.push({
-                    archetype: archetype,
-                    tier: tier,
-                    cost: tierData.cost,
-                    minLevel: tierData.minLevel
+        if (this.uiController && typeof this.uiController.promptAction === "function") {
+            this._pendingInputPromise = Promise.resolve(this.uiController.promptAction(actor, ctx))
+                .finally(() => {
+                    this._pendingInputPromise = null;
                 });
-            }
+            return this._pendingInputPromise;
         }
-        while (threatBudget > 0) {
-            let eligible = enemyRegistry.filter(e => e.minLevel <= groupAverageLevel && e.cost <= threatBudget);
-            if (eligible.length === 0) break;
 
-            let weightedPool = [];
-            eligible.forEach(enemy => {
-                let levelDelta = groupAverageLevel - enemy.minLevel;
-                let weight = Math.max(1, 10 - (levelDelta * 0.8)); 
-                for (let w = 0; w < weight; w++) {
-                    weightedPool.push(enemy);
+        if (this.inputManager && typeof this.inputManager.waitForAction === "function") {
+            this._pendingInputPromise = Promise.resolve(this.inputManager.waitForAction(actor, ctx))
+                .finally(() => {
+                    this._pendingInputPromise = null;
+                });
+            return this._pendingInputPromise;
+        }
+
+        return Promise.resolve(null);
+    }
+
+    isHero(actor) {
+        return this.party.includes(actor) || actor?.faction === "hero" || actor?.isHero === true;
+    }
+
+    async dispatchActorTurn(actor) {
+        if (!this.inCombat || !isAlive(actor)) {
+            return { skipped: true, reason: "inactive_or_defeated" };
+        }
+
+        this.currentActor = actor;
+        const heroTurn = this.isHero(actor);
+        const ctx = {
+            grid: this.grid,
+            obstacles: this.obstacles,
+            party: this.party,
+            enemies: this.enemies,
+            allies: heroTurn ? this.party : this.enemies,
+            manaPool: heroTurn ? this.heroManaPool : this.foeManaPool
+        };
+
+        if (heroTurn) {
+            let queued = this.getQueuePlayerAction();
+            if (!queued) {
+                const prompted = await this.promptPlayerAction(actor, ctx);
+                if (!this.inCombat || !isAlive(actor)) {
+                    return { skipped: true, reason: "combat_state_changed" };
                 }
+                queued = this.getQueuePlayerAction() ?? prompted;
+            }
+
+            if (!queued) {
+                return { waiting: true, actor };
+            }
+
+            return this.resolveAction(actor, queued, ctx);
+        }
+
+        const aiDecision = typeof actor.takeTurn === "function"
+            ? actor.takeTurn(ctx)
+            : FoeAIController.takeTurn(actor, {
+                ...ctx,
+                availableActions: actor.actions ?? actor.availableActions ?? []
             });
 
-            let chosen = weightedPool[Math.floor(Math.random() * weightedPool.length)];
-            let virusInstance = new Virus(`Virus_${spawnedEnemies.length + 1}`, chosen.archetype, chosen.tier, groupAverageLevel);
-            spawnedEnemies.push(virusInstance);
-            threatBudget -= chosen.cost;
+        if (aiDecision?.moveTo && Number.isInteger(aiDecision.moveTo.x) && Number.isInteger(aiDecision.moveTo.y)) {
+            actor.x = aiDecision.moveTo.x;
+            actor.y = aiDecision.moveTo.y;
         }
-        return spawnedEnemies;
+
+        if (!aiDecision?.action) {
+            return { movedOnly: true, moveTo: aiDecision?.moveTo ?? null };
+        }
+
+        return this.resolveAction(actor, {
+            item: aiDecision.action,
+            target: aiDecision.target,
+            aimState: aiDecision.aimState ?? "white"
+        }, ctx);
+    }
+
+    resolveAction(actor, actionPayload, ctx = {}) {
+        if (!actionPayload || typeof actionPayload !== "object") {
+            return { success: false, reason: "no_action_payload" };
+        }
+
+        if (actionPayload.moveTo && Number.isInteger(actionPayload.moveTo.x) && Number.isInteger(actionPayload.moveTo.y)) {
+            actor.x = actionPayload.moveTo.x;
+            actor.y = actionPayload.moveTo.y;
+        }
+
+        const item = actionPayload.item ?? actionPayload.action ?? null;
+        if (!item) {
+            return { success: true, movedOnly: true };
+        }
+
+        const heroTurn = this.isHero(actor);
+        const manaPool = ctx.manaPool ?? (heroTurn ? this.heroManaPool : this.foeManaPool);
+        const targetPool = heroTurn ? this.enemies : this.party;
+        const grid = ctx.grid ?? this.grid;
+        const obstacles = ctx.obstacles ?? this.obstacles;
+
+        if (actionPayload.mode === "reload" || actionPayload.kind === "reload") {
+            return reloadFirearm(item);
+        }
+
+        if (item.type === "FIREARM") {
+            return executeFirearmAttack(
+                actor,
+                actionPayload.target,
+                item,
+                actionPayload.rounds ?? 1,
+                obstacles,
+                targetPool,
+                actionPayload.minigameResult ?? null
+            );
+        }
+
+        const isMagic = item.type === "Magic" ||
+            (typeof item.magicCost === "number" && item.magicCost > 0);
+
+        if (isMagic) {
+            return executeSpellCast(
+                actor,
+                actionPayload.target,
+                item,
+                manaPool,
+                targetPool,
+                actionPayload.minigameResult ?? null,
+                grid
+            );
+        }
+
+        return executeWeaponAttack(
+            actor,
+            actionPayload.target,
+            item,
+            obstacles,
+            grid,
+            targetPool,
+            actionPayload.aimDirection ?? null,
+            actionPayload.minigameResult ?? null
+        );
+    }
+
+    triggerRescueCutscene(rescuedRiders = this.party, onComplete = null) {
+        const list = Array.isArray(rescuedRiders) ? rescuedRiders : [];
+        for (const r of list) {
+            if (!r || typeof r !== "object") continue;
+            const maxHp = Math.max(1, Number(r.maxHp ?? r.maxHP) || 1);
+            if (!isAlive(r)) {
+                r.hp = Math.max(1, Math.floor(maxHp * 0.25));
+            }
+        }
+
+        return this._scheduleTimer(() => {
+            if (typeof onComplete === "function") {
+                onComplete();
+            }
+        }, 3000);
+    }
+
+    triggerRiderFinisher(finisherData = {}, onComplete = null) {
+        return this._scheduleTimer(() => {
+            if (typeof onComplete === "function") {
+                onComplete(finisherData);
+            }
+        }, 2000);
+    }
+
+    checkCombatOutcome() {
+        const anyHeroAlive = this.party.some(isAlive);
+        const anyFoeAlive = this.enemies.some(isAlive);
+
+        if (!anyHeroAlive && !anyFoeAlive) return "draw";
+        if (!anyFoeAlive) return "victory";
+        if (!anyHeroAlive) return "defeat";
+        return "ongoing";
+    }
+
+    prepareRoomEncounter(roomNode = {}, options = {}) {
+        if (!this.encounterDirector || typeof this.encounterDirector.generateRoomEncounter !== "function") {
+            throw new Error("EncounterDirector is not configured on GameDirector.");
+        }
+        const encounter = this.encounterDirector.generateRoomEncounter(roomNode, options);
+        this.enemies = encounter.enemies;
+        return encounter;
+    }
+
+    awardCombatXp(totalXpPool, benchedParty = [], benchShareRatio = 0.5) {
+        if (!this.encounterDirector || typeof this.encounterDirector.distributeAdjustedEXP !== "function") {
+            return { distributed: 0, recipients: [] };
+        }
+        return this.encounterDirector.distributeAdjustedEXP(
+            totalXpPool,
+            this.party,
+            benchedParty,
+            benchShareRatio
+        );
     }
 }
