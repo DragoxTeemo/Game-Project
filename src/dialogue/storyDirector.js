@@ -19,24 +19,7 @@
  * ---------------------------------------------------------------------------
  */
 import { VisualNovel } from "./vnEngine.js";
-
-const SAVE_KEY = "between-worlds-story";
-
-function loadFlags() {
-    try {
-        return JSON.parse(localStorage.getItem(SAVE_KEY)) ?? {};
-    } catch {
-        return {}; // private window or blocked storage: story still works, just isn't saved
-    }
-}
-
-function saveFlags(flags) {
-    try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(flags));
-    } catch {
-        // ignore: see loadFlags
-    }
-}
+import { loadStoryFlags, saveStoryFlags } from "../systems/SaveState.js";
 
 export class StoryDirector {
     constructor({ scenes, characters = {}, backgrounds = {}, beats = [] }) {
@@ -44,7 +27,7 @@ export class StoryDirector {
         this.characters = characters;
         this.backgrounds = backgrounds;
         this.beats = beats;
-        this.flags = loadFlags();
+        this.flags = loadStoryFlags();
         this.playing = false;
 
         // Catch typos early: a beat pointing at a scene that doesn't exist
@@ -76,7 +59,7 @@ export class StoryDirector {
         }
         // The engine marks every scene played as seen_<id> when it finishes.
         // Saving only now means closing the tab mid-scene replays it next time.
-        saveFlags(this.flags);
+        saveStoryFlags(this.flags);
         return result;
     }
 
@@ -89,7 +72,7 @@ export class StoryDirector {
     /** The beat that would play for this event right now, or null. */
     nextBeat(event, context = {}) {
         const ready = this.beats.filter(beat =>
-            beat.on === event && !this.hasSeen(beat.scene) && this.isReady(beat, context));
+            beat.on === event && !this.hasSeen(beat.scene) && this.isReady(beat, context, event));
         // Higher priority first; equal priority keeps the order beats are listed in
         ready.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
         return ready[0] ?? null;
@@ -107,11 +90,14 @@ export class StoryDirector {
         return beat.scene;
     }
 
-    isReady(beat, context) {
+    isReady(beat, context, event = beat.on) {
         if (beat.minLevel && (context.level ?? 0) < beat.minLevel) return false;
 
         for (const id of [].concat(beat.after ?? [])) {
-            if (!this.hasSeen(id)) return false;
+            if (this.hasSeen(id)) continue;
+            const dependency = this.beats.find(candidate => candidate.on === event && candidate.scene === id);
+            if (dependency && this.isDeferredForParty(dependency, context)) continue;
+            return false;
         }
 
         // Only checked when the game says who's in the party
@@ -122,6 +108,12 @@ export class StoryDirector {
 
         if (beat.when && !beat.when(this.flags, context)) return false;
         return true;
+    }
+
+    isDeferredForParty(beat, context) {
+        if (!beat.needs || !Array.isArray(context.party)) return false;
+        const roster = new Set(context.party.map(member => this.nameOf(member)));
+        return !beat.needs.every(name => roster.has(name));
     }
 
     /** Accepts a rider object, a name ("Ethan") or a codename ("Ace"); returns the name. */
@@ -136,6 +128,6 @@ export class StoryDirector {
     /** Forget everything: use for "New game", or to replay scenes while testing. */
     reset() {
         for (const key of Object.keys(this.flags)) delete this.flags[key];
-        saveFlags(this.flags);
+        saveStoryFlags(this.flags);
     }
 }

@@ -1,5 +1,6 @@
 import { CHARACTER_WEAPONS, createFirearm, createBlazeArsenal } from "./weapons.js";
 import * as MagicSpellsModule from "./MagicSpells.js";
+import { PlayerInventory } from "../systems/PlayerInventory.js";
 
 const { Spells = {}, StarSpells = null, EchoSpells = null } = MagicSpellsModule;
 
@@ -39,8 +40,14 @@ function resolveCharacterSpells(characterKey, explicitBuckets = []) {
     return [];
 }
 
-export function buildLoadout(arsenal = createBlazeArsenal()) {
-    const safeArsenal = arsenal && typeof arsenal === "object" ? arsenal : createBlazeArsenal();
+export const blazeArsenal = createBlazeArsenal(
+    PlayerInventory.ammo.RIFLE,
+    PlayerInventory.ammo.SHOTGUN,
+    PlayerInventory
+);
+
+export function buildLoadout(arsenal = blazeArsenal) {
+    const safeArsenal = arsenal && typeof arsenal === "object" ? arsenal : blazeArsenal;
 
     const echoLoadout = {
         weapons: compactList([

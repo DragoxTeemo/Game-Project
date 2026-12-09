@@ -21,6 +21,9 @@
     <h1>Combat Debug Slice</h1>
     <p>Production Rider and Virus sprite sheets with a playable combat smoke run. This is a developer harness, not the game entry screen.</p>
     <canvas id="roster" width="1800" height="250" aria-label="Sprite sheets for Echo, Ace, BlazE, Rose, Strike, Star, Virion, Airborne, and Cytopath"></canvas>
+    <h2>Virus tier treatments</h2>
+    <p>Each tier uses a distinct tint and a high contrast text badge.</p>
+    <canvas id="virusTiers" width="720" height="480" aria-label="Virion sprites with Red, Blue, Black, and Silver tier treatments"></canvas>
     <h2>Playable encounter</h2>
     <canvas id="battle" width="1560" height="260" aria-label="Current combatant sprites"></canvas>
     <div id="minigame-overlay-container" role="region" aria-label="Attack minigame"></div>
@@ -40,7 +43,7 @@
     <pre id="result" aria-live="polite">Ready.</pre>
 </main>
 <script type="module">
-    import { drawUnitSprite, preloadSpriteSheets } from "../UI/SpriteSheets.js";
+    import { drawUnitSprite, preloadSpriteSheets, VIRUS_TIER_STYLES } from "../UI/SpriteSheets.js";
     import { runCombatSmokeTest } from "./CombatDebugHarness.js";
     import { FoeArchetypes, FoeTiers } from "../data/foeConfig.js";
     import { GameDirector } from "../core/GameDirector.js";
@@ -59,9 +62,14 @@
     riders.forEach((codename, index) => drawUnitSprite(ctx, { codename }, index * 120, 5));
     const archetypes = [FoeArchetypes.VIRION, FoeArchetypes.AIRBORNE, FoeArchetypes.CYTOPATH];
     archetypes.forEach((archetype, index) => drawUnitSprite(ctx, { archetype }, 720 + index * 360, 5));
+    const tierCanvas = document.getElementById("virusTiers");
+    const tierCtx = tierCanvas.getContext("2d");
+    const virusTiers = Object.keys(VIRUS_TIER_STYLES);
+    virusTiers.forEach((tier, index) => drawUnitSprite(tierCtx, { archetype: FoeArchetypes.VIRION, tier }, (index % 2) * 360, Math.floor(index / 2) * 240));
     preloadSpriteSheets().then(() => {
         riders.forEach((codename, index) => drawUnitSprite(ctx, { codename }, index * 120, 5));
         archetypes.forEach((archetype, index) => drawUnitSprite(ctx, { archetype }, 720 + index * 360, 5));
+        virusTiers.forEach((tier, index) => drawUnitSprite(tierCtx, { archetype: FoeArchetypes.VIRION, tier }, (index % 2) * 360, Math.floor(index / 2) * 240));
     });
 
     let director = null;

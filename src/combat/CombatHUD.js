@@ -4,6 +4,7 @@ import { getReachableTiles, unitMovePoints } from "./Pathfinding.js";
 import { chebyshev } from "./tactics.js";
 import { isAlive } from "../data/UnitState.js";
 import { drawUnitSprite, preloadSpriteSheets } from "../UI/SpriteSheets.js";
+import { PlayerInventory } from "../systems/PlayerInventory.js";
 
 const css = `
 .combat-hud { position:fixed; z-index:150; left:1rem; right:1rem; bottom:1rem; padding:1rem;
@@ -12,12 +13,12 @@ const css = `
 .combat-hud__actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; }
 .combat-hud__sprites { display:block; width:100%; height:auto; max-height:180px; object-fit:contain; object-position:left center; image-rendering:pixelated; }
 .combat-hud__minigame { margin-top:.5rem; }
-.combat-hud button { padding:.55rem .8rem; color:#fff; background:#2563eb; border:0; border-radius:.4rem; cursor:pointer; }
+.combat-hud button, .combat-hud select { padding:.55rem .8rem; color:#fff; background:#2563eb; border:0; border-radius:.4rem; cursor:pointer; }
 .combat-hud button:disabled { opacity:.55; cursor:wait; }
 `;
 
 /** Mounts the lightweight combat controls used from micro-map E interaction. */
-export function mountCombatHUD(director, { actor = null, onReturn = null } = {}) {
+export function mountCombatHUD(director, { actor = null, onReturn = null, returnFocus = null } = {}) {
     if (typeof document === "undefined" || !director) return null;
     document.querySelector(".combat-hud")?.remove();
     let style = document.getElementById("combatHudStyles");
@@ -29,11 +30,13 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
     }
 
     const panel = document.createElement("section");
+    const focusReturn = returnFocus ?? document.activeElement;
     panel.className = "combat-hud";
     panel.setAttribute("aria-label", "Combat actions");
-    panel.innerHTML = `<strong>Combat</strong><canvas class="combat-hud__sprites" width="1560" height="260" aria-hidden="true"></canvas><div class="combat-hud__status" aria-live="polite"></div><div class="combat-hud__minigame" id="minigame-overlay-container" role="region" aria-label="Attack minigame"></div><div class="combat-hud__actions">
+    panel.innerHTML = `<strong>Combat</strong><canvas class="combat-hud__sprites" width="1560" height="260" aria-hidden="true"></canvas><div class="combat-hud__status" aria-live="polite" aria-atomic="true"></div><div class="combat-hud__minigame" id="minigame-overlay-container" role="region" aria-label="Attack minigame"></div><div class="combat-hud__actions">
         <button type="button" data-combat="move">Move toward Virus</button>
         <button type="button" data-combat="physical">Physical attack</button>
+        <label>Firearm <select data-combat="firearm-select" aria-label="Choose equipped firearm"></select></label>
         <button type="button" data-combat="firearm">Firearm</button>
         <button type="button" data-combat="reload">Reload firearm</button>
         <button type="button" data-combat="spell">Lightning spell (5 MP)</button>
@@ -44,6 +47,7 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
     const spriteCanvas = panel.querySelector(".combat-hud__sprites");
     const spriteContext = spriteCanvas.getContext("2d");
     const buttons = [...panel.querySelectorAll("button")];
+    const firearmSelect = panel.querySelector('[data-combat="firearm-select"]');
     const foe = () => director.activeEnemies.find(isAlive);
     const loadouts = buildLoadout();
     const formWeapons = {
@@ -59,6 +63,7 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
     const spellButton = panel.querySelector('[data-combat="spell"]');
     let busy = false;
     let disposed = false;
+    let previousAnnouncement = "";
 
     const getActingHero = () => director.pendingActor?.faction === "hero" && isAlive(director.pendingActor)
         ? director.pendingActor
@@ -67,13 +72,29 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
     const getKit = hero => {
         const riderKey = String(hero?.id ?? "").toUpperCase();
         const riderLoadout = loadouts[riderKey] ?? { weapons: [], spells: [] };
+        const firearms = riderLoadout.weapons.filter(item => item?.type === "FIREARM");
+        if (firearms.length && firearmSelect) {
+            const keys = firearms.map(item => item.key ?? item.name);
+            const currentKeys = [...firearmSelect.options].map(option => option.value);
+            if (JSON.stringify(currentKeys) !== JSON.stringify(keys)) {
+                firearmSelect.replaceChildren(...firearms.map(item => {
+                    const option = document.createElement("option");
+                    option.value = item.key ?? item.name;
+                    option.textContent = item.name;
+                    return option;
+                }));
+            }
+            const savedKey = PlayerInventory.equippedFirearms?.[riderKey] ?? "RIFLE";
+            if (keys.includes(savedKey)) firearmSelect.value = savedKey;
+        }
+        firearmSelect.hidden = firearms.length < 2;
         const selectedWeapon = formWeapons[riderKey]?.[hero?.activeFormKey] ?? formWeapons[riderKey]?.DEFAULT;
         const physical = hero?.weapon ?? (typeof selectedWeapon === "string"
             ? riderLoadout.weapons.find(item => item?.name === selectedWeapon)
             : selectedWeapon) ?? { name: "Physical Strike", type: "MELEE", basePower: 20, range: 1, scope: "SINGLE" };
         return {
             physical,
-            firearm: riderLoadout.weapons.find(item => item?.type === "FIREARM") ?? null,
+            firearm: firearms.find(item => (item.key ?? item.name) === firearmSelect?.value) ?? firearms[0] ?? null,
             spell: riderLoadout.spells.find(item => item.element === hero?.elements) ?? riderLoadout.spells[0] ?? null
         };
     };
@@ -88,11 +109,19 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
         });
     };
 
+    const teardown = () => {
+        if (disposed) return;
+        disposed = true;
+        buttons.forEach(button => button.removeEventListener("click", onClick));
+        firearmSelect.removeEventListener("change", onFirearmChange);
+        panel.remove();
+        if (focusReturn?.isConnected && typeof focusReturn.focus === "function") focusReturn.focus();
+    };
+
     const refresh = (message = "") => {
         if (disposed) return;
         if (director.gameState === "MAP_EXPLORATION") {
-            disposed = true;
-            panel.remove();
+            teardown();
             onReturn?.();
             return;
         }
@@ -100,8 +129,13 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
         const hero = getActingHero();
         const kit = getKit(hero);
         const targets = director.activeEnemies.filter(isAlive);
-        const targetStatus = targets.map(enemy => `${enemy.title}: ${enemy.hp}/${enemy.maxHp}`).join("; ") || "No living enemies";
-        status.textContent = `${message ? `${message} ` : ""}${director.gameState} | HP ${hero?.hp ?? 0}/${hero?.maxHp ?? 0} | ${targetStatus} | Mana ${director.heroMana.current} | Next: ${next?.codename ?? next?.title ?? "round rollover"}`;
+        const targetStatus = targets.map(enemy => `${enemy.title}: ${enemy.hp}/${enemy.maxHp} ${enemy.tier ?? ""}`).join("; ") || "No living enemies";
+        const blazeRifle = loadouts.BLAZE.weapons.find(weapon => weapon.key === "RIFLE");
+        const blazeShotgun = loadouts.BLAZE.weapons.find(weapon => weapon.key === "SHOTGUN");
+        const ammoStatus = ` | Rifle mag ${blazeRifle.mag}/${blazeRifle.magSize}, reserve ${blazeRifle.reserve}; Shotgun mag ${blazeShotgun.mag}/${blazeShotgun.magSize}, reserve ${blazeShotgun.reserve}`;
+        const announcement = `${message ? `${message} ` : ""}${director.gameState} | HP ${hero?.hp ?? 0}/${hero?.maxHp ?? 0} | ${targetStatus} | Mana ${director.heroMana.current}${ammoStatus} | Next: ${next?.codename ?? next?.title ?? "round rollover"}`;
+        if (announcement !== previousAnnouncement) status.textContent = announcement;
+        previousAnnouncement = announcement;
         physicalButton.textContent = kit.physical?.name ?? "Physical attack";
         firearmButton.textContent = kit.firearm?.name ?? "No firearm equipped";
         reloadButton.textContent = kit.firearm ? `Reload ${kit.firearm.name}` : "Reload unavailable";
@@ -133,6 +167,7 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
             }
         }
         const item = kind === "physical" ? kit.physical : kind === "spell" ? kit.spell : kit.firearm;
+        const triggerButton = event.currentTarget;
         if (kind !== "move" && !item) return;
         if (kind === "spell" && !director.heroMana.canAfford(item.magicCost)) {
             refresh("Not enough shared mana.");
@@ -166,18 +201,27 @@ export function mountCombatHUD(director, { actor = null, onReturn = null } = {})
         } finally {
             busy = false;
             refresh();
+            const focusTarget = triggerButton?.isConnected && !triggerButton.disabled
+                ? triggerButton
+                : buttons.find(button => !button.disabled);
+            focusTarget?.focus();
         }
     };
 
     buttons.forEach(button => button.addEventListener("click", onClick));
+    const onFirearmChange = () => {
+        const hero = getActingHero();
+        if (hero?.id) PlayerInventory.setEquippedFirearm(hero.id, firearmSelect.value);
+        refresh(`Equipped ${firearmSelect.selectedOptions[0]?.textContent ?? "firearm"}.`);
+    };
+    firearmSelect.addEventListener("change", onFirearmChange);
     preloadSpriteSheets().then(renderSprites);
     refresh("Room entered.");
+    buttons.find(button => !button.disabled)?.focus();
     return {
         element: panel,
         dispose() {
-            disposed = true;
-            buttons.forEach(button => button.removeEventListener("click", onClick));
-            panel.remove();
+            teardown();
         }
     };
 }

@@ -12,17 +12,20 @@
  */
 
 const DEFAULT_MS = 300;
-const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
 
-const layer = document.createElement("div");
-layer.setAttribute("aria-hidden", "true");
-layer.style.cssText = `position: fixed; inset: 0; z-index: 1000; opacity: 1;
-    background: var(--void, #0e1626); pointer-events: auto;`;
-document.body.appendChild(layer);
+const layer = typeof document === "undefined" ? null : document.createElement("div");
+if (layer) {
+    layer.setAttribute("aria-hidden", "true");
+    layer.style.cssText = `position: fixed; inset: 0; z-index: 1000; opacity: 1;
+        background: var(--void, #0e1626); pointer-events: auto;`;
+    document.body.appendChild(layer);
+}
 
 let running = null; // the animation in progress, if any
 
 function fadeTo(target, ms) {
+    if (!layer) return Promise.resolve();
     const from = parseFloat(getComputedStyle(layer).opacity);
     running?.cancel();
     running = null;

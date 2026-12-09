@@ -392,6 +392,7 @@ export function connectMicroMapToGameplay(
         director.startCombat({ width: grid.length, height: grid[0].length, grid }, grid);
         mountCombatHUD(director, {
             actor: controller.player,
+            returnFocus: targetCanvas,
             onReturn: () => {
                 director.party.forEach((member, index) => {
                     if (explorationPositions[index]) member.position = explorationPositions[index];

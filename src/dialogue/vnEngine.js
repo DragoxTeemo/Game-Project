@@ -195,6 +195,7 @@ function textOn(hex) {
 
 export class VNRenderer {
     constructor({ characters = {}, backgrounds = {}, parent = document.body } = {}) {
+        this.returnFocus = document.activeElement;
         this.characters = characters;
         this.backgrounds = backgrounds;
         this.typingTimer = null;
@@ -412,6 +413,10 @@ export class VNRenderer {
         window.removeEventListener("keydown", this.handleKey);
         this.root.remove();
         document.documentElement.style.overflow = this.oldOverflow;
+        const focusTarget = this.returnFocus?.isConnected && this.returnFocus !== document.body
+            ? this.returnFocus
+            : document.getElementById("mapCanvas");
+        focusTarget?.focus?.();
     }
 }
 

@@ -3,7 +3,9 @@ import { showTitleScreen } from "./UI/OpeningScreen.js";
 import { storyDirector } from "./dialogue/storySession.js";
 import { PlayerInventory } from "./systems/PlayerInventory.js";
 import { CraftingSystem } from "./systems/craftingsystem.js";
-import { createGameplaySession } from "./world/Gameplay.js";
+import { hasSavedGame } from "./systems/SaveState.js";
+import { blazeArsenal } from "./combat/Loadout.js";
+import { createGameplaySession, getActiveGameplaySession } from "./world/Gameplay.js";
 import {
     generateValidatedMacroMap,
     drawMacroMapVisual,
@@ -14,13 +16,9 @@ import {
 let currentLevel = 1;
 const gameplay = createGameplaySession(["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"]);
 const inventory = PlayerInventory;
-// Small one-time supplies make the campfire crafting loop playable in the slice.
-if (!inventory._sliceStarterSupplies) {
-    inventory.scrap += 65;
-    inventory.addIngredient("MUSHROOM", 2);
-    inventory.addIngredient("HERB", 1);
-    inventory._sliceStarterSupplies = true;
-}
+const hasSaveOnLaunch = hasSavedGame();
+inventory.grantStarterSupplies();
+const getGameplayDirector = () => (getActiveGameplaySession() ?? gameplay).director;
 
 function getElements() {
     if (typeof document === "undefined") {
@@ -93,15 +91,29 @@ export function initApp() {
 
     const { macroBtn, microBtn } = getElements();
     const inventoryStatus = document.getElementById("inventoryStatus");
+    let inventoryMessage = "Starter supplies ready.";
+    let lastInventoryAnnouncement = "";
     const report = message => { if (inventoryStatus) inventoryStatus.textContent = message; };
     const showInventory = message => {
+        inventoryMessage = message;
         const foods = inventory.items.filter(item => item?.type === "FOOD").reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
-        report(`${message} Scrap: ${inventory.scrap}. Ingredients: ${Object.entries(inventory.ingredients).map(([key, qty]) => `${key} ${qty}`).join(", ") || "none"}. Food: ${foods}. Ammo: rifle ${inventory.ammo.RIFLE ?? 0}, shotgun ${inventory.ammo.SHOTGUN ?? 0}.`);
+        const announcement = `${message} Scrap: ${inventory.scrap}. Ingredients: ${Object.entries(inventory.ingredients).map(([key, qty]) => `${key} ${qty}`).join(", ") || "none"}. Food: ${foods}. Rifle: ${blazeArsenal.RIFLE.mag}/${blazeArsenal.RIFLE.magSize} magazine, ${blazeArsenal.RIFLE.reserve} reserve. Shotgun: ${blazeArsenal.SHOTGUN.mag}/${blazeArsenal.SHOTGUN.magSize} magazine, ${blazeArsenal.SHOTGUN.reserve} reserve.`;
+        if (announcement !== lastInventoryAnnouncement) report(announcement);
+        lastInventoryAnnouncement = announcement;
     };
+    let inventoryRefreshQueued = false;
+    window.addEventListener("inventorychange", () => {
+        if (inventoryRefreshQueued) return;
+        inventoryRefreshQueued = true;
+        queueMicrotask(() => {
+            inventoryRefreshQueued = false;
+            showInventory(inventoryMessage);
+        });
+    });
     const craft = recipe => {
-        const result = CraftingSystem.executeCrafting(recipe, inventory, null,
-            gameplay.director.party.find(member => member.codename === "BlazE"),
-            gameplay.director.party.find(member => member.codename === "Star"));
+        const result = CraftingSystem.executeCrafting(recipe, inventory, blazeArsenal,
+            getGameplayDirector().party.find(member => member.codename === "BlazE"),
+            getGameplayDirector().party.find(member => member.codename === "Star"));
         showInventory(result.success ? (result.type === "AMMO" ? `Crafted ${result.yielded} rounds.` : result.message) : result.message);
     };
     document.getElementById("rifleAmmoBtn")?.addEventListener("click", () => craft("RIFLE_AMMO"));
@@ -111,15 +123,16 @@ export function initApp() {
         const food = inventory.items.find(item => item?.type === "FOOD");
         if (!food || !inventory.removeItem(food.id, 1)) return showInventory("No healing food available.");
         const healing = Number(food.effect?.hpHeal ?? food.healing ?? 0) || 0;
-        gameplay.director.party.forEach(member => { member.hp = Math.min(member.maxHp, member.hp + healing); });
+        getGameplayDirector().party.forEach(member => { member.hp = Math.min(member.maxHp, member.hp + healing); });
         showInventory(`Used ${food.name}; the party recovered up to ${healing} HP each.`);
     });
     document.getElementById("restBtn")?.addEventListener("click", async () => {
         if (storyDirector.playing) return;
-        gameplay.director.party.forEach(member => { member.hp = Math.min(member.maxHp, member.hp + Math.ceil(member.maxHp * 0.2)); });
+        const director = getGameplayDirector();
+        director.party.forEach(member => { member.hp = Math.min(member.maxHp, member.hp + Math.ceil(member.maxHp * 0.2)); });
         showInventory("The party rested and recovered 20% HP.");
         try {
-            await storyDirector.trigger("campfire", { level: gameplay.director.currentGroupLevel, party: gameplay.director.party });
+            await storyDirector.trigger("campfire", { level: director.currentGroupLevel, party: director.party });
         } catch (error) {
             console.error("Campfire story failed:", error);
             report("Rest complete, but the campfire scene could not be opened.");
@@ -145,8 +158,11 @@ export function initApp() {
 initApp();
 
 async function startNarrativeOpening() {
-    const choice = await showTitleScreen({ hasSave: false });
-    if (choice !== "new") return;
+    const choice = await showTitleScreen({ hasSave: hasSaveOnLaunch });
+    if (choice === "continue") return;
+    storyDirector.reset();
+    inventory.reset();
+    inventory.grantStarterSupplies();
     await storyDirector.playOnce("intro_opening");
     await storyDirector.trigger("enterDungeon", { level: currentLevel });
 }

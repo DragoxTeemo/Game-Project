@@ -101,14 +101,20 @@ export class CraftingSystem {
             const starBonus = Math.floor(starRoll / 3);
             const totalYield = Math.max(1, baseYield + blazeBonus + starBonus);
 
-            if (blazeArsenal && typeof blazeArsenal === "object" && blazeArsenal[recipe.target]) {
-                blazeArsenal[recipe.target] = addReserve(blazeArsenal[recipe.target], totalYield);
-            }
-
             if (!inventory.ammo || typeof inventory.ammo !== "object") {
                 inventory.ammo = {};
             }
-            inventory.ammo[recipe.target] = toFiniteNonNegative(inventory.ammo[recipe.target], 0) + totalYield;
+            const equippedFirearm = blazeArsenal && typeof blazeArsenal === "object"
+                ? blazeArsenal[recipe.target]
+                : null;
+            if (equippedFirearm) {
+                addReserve(equippedFirearm, totalYield);
+                // The inventory counter is the canonical usable reserve for the bound weapon.
+                inventory.ammo[recipe.target] = toFiniteNonNegative(equippedFirearm.reserve, 0);
+            } else {
+                inventory.ammo[recipe.target] = toFiniteNonNegative(inventory.ammo[recipe.target], 0) + totalYield;
+            }
+            inventory.save?.();
 
             return {
                 success: true,
@@ -134,6 +140,7 @@ export class CraftingSystem {
                 type: "FOOD",
                 effect: recipe.effect ?? null
             });
+            inventory.save?.();
 
             return {
                 success: true,

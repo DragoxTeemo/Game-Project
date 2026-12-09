@@ -1,80 +1,97 @@
+import { loadInventoryState, saveInventoryState } from "./SaveState.js";
+
 function toPositiveFiniteNumber(value, fallback = NaN) {
-    if (typeof value === "boolean" || value === null || value === undefined) {
-        return fallback;
-    }
-    if (typeof value === "string" && value.trim() === "") {
-        return fallback;
-    }
+    if (typeof value === "boolean" || value === null || value === undefined) return fallback;
+    if (typeof value === "string" && value.trim() === "") return fallback;
     const num = Number(value);
     return Number.isFinite(num) && num > 0 ? num : fallback;
 }
 
-export const PlayerInventory = {
+const DEFAULT_STATE = Object.freeze({
     scrap: 0,
     recipes: [],
     items: [],
-    ammo: {
-        RIFLE: 0,
-        SHOTGUN: 0
+    ammo: { RIFLE: 60, SHOTGUN: 12 },
+    magazines: { RIFLE: 30, SHOTGUN: 6 },
+    equippedFirearms: { BLAZE: "RIFLE" },
+    ingredients: {},
+    starterSuppliesGranted: false,
+});
+
+function copyState(state = {}) {
+    return {
+        scrap: Math.max(0, Number(state.scrap) || 0),
+        recipes: Array.isArray(state.recipes) ? [...state.recipes] : [],
+        items: Array.isArray(state.items) ? state.items.map(item => item && typeof item === "object" ? { ...item } : item) : [],
+        ammo: { ...DEFAULT_STATE.ammo, ...(state.ammo && typeof state.ammo === "object" ? state.ammo : {}) },
+        magazines: { ...DEFAULT_STATE.magazines, ...(state.magazines && typeof state.magazines === "object" ? state.magazines : {}) },
+        equippedFirearms: { ...DEFAULT_STATE.equippedFirearms, ...(state.equippedFirearms && typeof state.equippedFirearms === "object" ? state.equippedFirearms : {}) },
+        ingredients: state.ingredients && typeof state.ingredients === "object" ? { ...state.ingredients } : {},
+        starterSuppliesGranted: state.starterSuppliesGranted === true,
+    };
+}
+
+const initialState = copyState(loadInventoryState() ?? DEFAULT_STATE);
+
+export const PlayerInventory = {
+    ...initialState,
+
+    save() {
+        saveInventoryState(copyState(this));
+        if (typeof window !== "undefined") window.dispatchEvent(new Event("inventorychange"));
     },
-    ingredients: {
-        // Common ingredients: POTATO, RICE, FISH, MEAT, ONION, MILK, MUSHROOM, HERB
+
+    reset() {
+        Object.assign(this, copyState(DEFAULT_STATE));
+        this.save();
+    },
+
+    grantStarterSupplies() {
+        if (this.starterSuppliesGranted) return false;
+        this.scrap += 65;
+        this.addIngredient("MUSHROOM", 2);
+        this.addIngredient("HERB", 1);
+        this.starterSuppliesGranted = true;
+        this.save();
+        return true;
     },
 
     unlockRecipes(recipeName) {
-        if (typeof recipeName !== "string" || !recipeName.trim()) {
-            return false;
-        }
+        if (typeof recipeName !== "string" || !recipeName.trim()) return false;
         const cleanName = recipeName.trim();
-        if (!this.recipes.includes(cleanName)) {
-            this.recipes.push(cleanName);
-            return true;
-        }
-        return false;
+        if (this.recipes.includes(cleanName)) return false;
+        this.recipes.push(cleanName);
+        this.save();
+        return true;
     },
 
     addScrap(amount) {
         const qty = toPositiveFiniteNumber(amount, NaN);
-        if (!Number.isFinite(qty)) {
-            return false;
-        }
-        const currentScrap = Number.isFinite(Number(this.scrap)) ? Math.max(0, Number(this.scrap)) : 0;
-        this.scrap = currentScrap + qty;
+        if (!Number.isFinite(qty)) return false;
+        this.scrap = Math.max(0, Number(this.scrap) || 0) + qty;
+        this.save();
         return true;
     },
 
     addIngredient(itemKey, quantity = 1) {
-        if (typeof itemKey !== "string" || !itemKey.trim()) {
-            return false;
-        }
+        if (typeof itemKey !== "string" || !itemKey.trim()) return false;
         const qty = toPositiveFiniteNumber(quantity, NaN);
-        if (!Number.isFinite(qty)) {
-            return false;
-        }
+        if (!Number.isFinite(qty)) return false;
         const key = itemKey.trim();
-        const currentQty = Number.isFinite(Number(this.ingredients[key]))
-            ? Math.max(0, Number(this.ingredients[key]))
-            : 0;
-        this.ingredients[key] = currentQty + qty;
+        this.ingredients[key] = Math.max(0, Number(this.ingredients[key]) || 0) + qty;
+        this.save();
         return true;
     },
 
     consumeIngredient(itemKey, quantity = 1) {
-        if (typeof itemKey !== "string" || !itemKey.trim()) {
-            return false;
-        }
+        if (typeof itemKey !== "string" || !itemKey.trim()) return false;
         const qty = toPositiveFiniteNumber(quantity, NaN);
-        if (!Number.isFinite(qty)) {
-            return false;
-        }
+        if (!Number.isFinite(qty)) return false;
         const key = itemKey.trim();
-        const currentQty = Number.isFinite(Number(this.ingredients[key]))
-            ? Math.max(0, Number(this.ingredients[key]))
-            : 0;
-        if (currentQty < qty) {
-            return false;
-        }
-        this.ingredients[key] = Math.max(0, currentQty - qty);
+        const current = Math.max(0, Number(this.ingredients[key]) || 0);
+        if (current < qty) return false;
+        this.ingredients[key] = current - qty;
+        this.save();
         return true;
     },
 
@@ -96,6 +113,7 @@ export const PlayerInventory = {
         const existing = this.items.find(entry => entry && (entry.id ?? entry.name) === id);
         if (existing) existing.quantity = (Number(existing.quantity) || 1) + amount;
         else this.items.push({ ...item, quantity: amount });
+        this.save();
         return true;
     },
 
@@ -107,6 +125,26 @@ export const PlayerInventory = {
         const remaining = (Number(item.quantity) || 1) - amount;
         if (remaining > 0) item.quantity = remaining;
         else this.items.splice(index, 1);
+        this.save();
         return true;
-    }
+    },
+
+    setEquippedFirearm(characterKey, firearmKey) {
+        if (!characterKey || !firearmKey) return false;
+        this.equippedFirearms[String(characterKey).toUpperCase()] = String(firearmKey).toUpperCase();
+        this.save();
+        return true;
+    },
+
+    setMagazine(firearmKey, value) {
+        const mag = Math.max(0, Math.floor(Number(value) || 0));
+        this.magazines[String(firearmKey).toUpperCase()] = mag;
+        this.save();
+    },
+
+    setReserve(firearmKey, value) {
+        const reserve = Math.max(0, Math.floor(Number(value) || 0));
+        this.ammo[String(firearmKey).toUpperCase()] = reserve;
+        this.save();
+    },
 };

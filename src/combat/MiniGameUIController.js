@@ -39,6 +39,7 @@ export class MiniGameUIController {
      * resolving to the final result object once the player clicks stop.
      */
     static promptSlider(containerElement) {
+        const returnFocus = typeof document !== "undefined" ? document.activeElement : null;
         return new Promise((resolve) => {
             if (!containerElement || typeof containerElement.querySelector !== "function") {
                 resolve(MiniGameSystem.resolveSliderStop(50, 60, 80, 66, 74));
@@ -68,6 +69,7 @@ export class MiniGameUIController {
                 const result = MiniGameSystem.resolveSliderStop(position, 60, 80, 66, 74);
                 containerElement.innerHTML = "";
                 resolve(result);
+                if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus();
             };
 
             interval = setInterval(() => {
@@ -95,6 +97,7 @@ export class MiniGameUIController {
     }
 
     static promptTimingBar(containerElement, weaponZones = {}) {
+        const returnFocus = typeof document !== "undefined" ? document.activeElement : null;
         return new Promise((resolve) => {
             const safeZones = weaponZones && typeof weaponZones === "object" ? weaponZones : {};
             const [tStart, tEnd] = normalizeSpan(safeZones.tStart, safeZones.tEnd, 25, 75);
@@ -132,6 +135,7 @@ export class MiniGameUIController {
                 const result = MiniGameSystem.resolveTimingBar(pos, tStart, tEnd, pStart, pEnd);
                 containerElement.innerHTML = "";
                 resolve(result);
+                if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus();
             };
 
             interval = setInterval(() => {
@@ -159,6 +163,7 @@ export class MiniGameUIController {
     }
 
     static promptSpamClick(containerElement, targetClickNeeded = 15) {
+        const returnFocus = typeof document !== "undefined" ? document.activeElement : null;
         return new Promise((resolve) => {
             const parsedTarget = toFiniteNumber(targetClickNeeded, 15);
             const validTargetClicks = parsedTarget > 0 ? parsedTarget : 15;
@@ -207,6 +212,7 @@ export class MiniGameUIController {
                     const result = MiniGameSystem.runSpamClick(clickCount, validTargetClicks);
                     containerElement.innerHTML = "";
                     resolve(result);
+                    if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus();
                 }
             }, 100);
         });

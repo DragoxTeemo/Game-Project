@@ -57,6 +57,7 @@ const DOWN_KEYS = new Set(["arrowdown", "s"]);
 /* The screen */
 export function showTitleScreen({ hasSave = false, version = "v0.1", artwork = null } = {}) {
     return new Promise((resolve) => {
+        const previousFocus = document.activeElement;
         if (!document.getElementById("title-layout")) {
             const style = document.createElement("style");
             style.id = "title-layout";
@@ -123,6 +124,10 @@ export function showTitleScreen({ hasSave = false, version = "v0.1", artwork = n
             await fade.cover();
             root.remove();
             document.documentElement.style.overflow = oldOverflow;
+            const focusTarget = previousFocus?.isConnected && previousFocus !== document.body
+                ? previousFocus
+                : document.getElementById("mapCanvas");
+            focusTarget?.focus?.();
             resolve(choice);
         }
 

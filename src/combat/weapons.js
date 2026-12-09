@@ -1,5 +1,6 @@
 import { Elements } from "../data/elements.js";
 import { normalizeActionScope } from "./CombatAction.js";
+import { PlayerInventory } from "../systems/PlayerInventory.js";
 
 export const WeaponType = {
     MELEE_SWORD: "Greatsword",   // Ace and Echo Blade (Cone AOE)
@@ -90,6 +91,7 @@ export function createFirearm(key, reserve) {
 
     return {
         ...spec,
+        key,
         mag: spec.magSize,
         reserve: spec.infiniteReserve ? Infinity : initialReserve
     };
@@ -100,16 +102,15 @@ export function addReserve(firearm, amount) {
         return firearm;
     }
     if (firearm.infiniteReserve || firearm.reserve === Infinity) {
-        return { ...firearm, reserve: Infinity };
+        firearm.reserve = Infinity;
+        return firearm;
     }
 
     const safeAmount = toFiniteNonNegative(amount, 0);
     const currentReserve = toFiniteNonNegative(firearm.reserve, 0);
 
-    return {
-        ...firearm,
-        reserve: currentReserve + safeAmount
-    };
+    firearm.reserve = currentReserve + safeAmount;
+    return firearm;
 }
 
 export function reloadFirearm(firearm) {
@@ -130,8 +131,45 @@ export function reloadFirearm(firearm) {
     return { success: true, roundsLoaded: loaded, magRemaining: firearm.mag, reserveRemaining: firearm.reserve };
 }
 
-export const createBlazeArsenal = (rifleReserve, shotgunReserve) => ({
-    PISTOL: createFirearm("PISTOL"),
-    RIFLE: createFirearm("RIFLE", rifleReserve),
-    SHOTGUN: createFirearm("SHOTGUN", shotgunReserve)
-});
+function bindPersistentAmmo(firearm, inventory) {
+    if (!firearm || !inventory) return firearm;
+    const key = firearm.key;
+    if (key !== "RIFLE" && key !== "SHOTGUN") return firearm;
+    inventory.ammo ??= {};
+    inventory.magazines ??= {};
+    inventory.ammo[key] = Math.max(0, Number(inventory.ammo[key] ?? firearm.reserve) || 0);
+    inventory.magazines[key] = Math.max(0, Number(inventory.magazines[key] ?? firearm.mag) || 0);
+    Object.defineProperty(firearm, "reserve", {
+        enumerable: true, configurable: true,
+        get: () => Number(inventory.ammo[key]) || 0,
+        set: value => {
+            const reserve = Math.max(0, Math.floor(Number(value) || 0));
+            if (typeof inventory.setReserve === "function") inventory.setReserve(key, reserve);
+            else { inventory.ammo[key] = reserve; inventory.save?.(); }
+        }
+    });
+    Object.defineProperty(firearm, "mag", {
+        enumerable: true, configurable: true,
+        get: () => Number(inventory.magazines[key]) || 0,
+        set: value => {
+            const mag = Math.max(0, Math.floor(Number(value) || 0));
+            if (typeof inventory.setMagazine === "function") inventory.setMagazine(key, mag);
+            else { inventory.magazines[key] = mag; inventory.save?.(); }
+        }
+    });
+    return firearm;
+}
+
+export const createBlazeArsenal = (
+    rifleReserve = PlayerInventory.ammo.RIFLE,
+    shotgunReserve = PlayerInventory.ammo.SHOTGUN,
+    inventory = PlayerInventory
+) => {
+    if (Number.isFinite(Number(rifleReserve))) inventory.ammo.RIFLE = Math.max(0, Number(rifleReserve));
+    if (Number.isFinite(Number(shotgunReserve))) inventory.ammo.SHOTGUN = Math.max(0, Number(shotgunReserve));
+    return {
+        PISTOL: createFirearm("PISTOL"),
+        RIFLE: bindPersistentAmmo(createFirearm("RIFLE", inventory.ammo.RIFLE), inventory),
+        SHOTGUN: bindPersistentAmmo(createFirearm("SHOTGUN", inventory.ammo.SHOTGUN), inventory)
+    };
+};

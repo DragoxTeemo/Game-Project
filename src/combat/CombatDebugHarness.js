@@ -1,6 +1,12 @@
 import { GameDirector } from "../core/GameDirector.js";
 import { createOpenGrid } from "./Placement.js";
-import { CHARACTER_WEAPONS, createFirearm } from "./weapons.js";
+import { CHARACTER_WEAPONS, createFirearm, createBlazeArsenal } from "./weapons.js";
+import { buildLoadout } from "./Loadout.js";
+import { executeFirearmAction } from "./FirearmEngine.js";
+import { CraftingSystem } from "../systems/craftingsystem.js";
+import { StoryDirector } from "../dialogue/storyDirector.js";
+import { StoryBeats } from "../dialogue/storyBeats.js";
+import { Characters } from "../dialogue/dialogue.js";
 import { reloadFirearm } from "./weapons.js";
 import { executeSpellCast } from "./SpellExecutionEngine.js";
 import { evaluateAimState } from "./tactics.js";
@@ -9,7 +15,7 @@ import { Virus } from "../entities/Virus.js";
 import { FoeArchetypes, FoeTiers } from "../data/foeConfig.js";
 import { isAlive } from "../data/UnitState.js";
 import { faceToward } from "../data/UnitFacing.js";
-import { getSpriteSheetUrl, riderFacingFrame, SPRITE_SHEET_SIZE, RIDER_FRAME_SIZE } from "../UI/SpriteSheets.js";
+import { getSpriteSheetUrl, getVirusTierStyle, riderFacingFrame, SPRITE_SHEET_SIZE, RIDER_FRAME_SIZE, VIRUS_TIER_STYLES } from "../UI/SpriteSheets.js";
 import { buildPlayerAction } from "./TurnInput.js";
 import { EchoForms } from "../forms/echoForms.js";
 
@@ -59,6 +65,8 @@ export async function runCombatSmokeTest() {
         requireCheck(riderFacingFrame("front") === 0 && riderFacingFrame("left") === 1 && riderFacingFrame("right") === 2, "Rider facing matches sheet frame indices");
         requireCheck(SPRITE_SHEET_SIZE.width === 360 && SPRITE_SHEET_SIZE.height === 240 && SPRITE_SHEET_SIZE.scale === 5 && RIDER_FRAME_SIZE.width === 120 && RIDER_FRAME_SIZE.height === 240, "72×48 source sheets scale by five into three Rider frames");
         requireCheck(getSpriteSheetUrl("BlazE")?.endsWith("/image/Blaze.png"), "BlazE resolves to the supplied Blaze sprite sheet");
+        requireCheck(["Virion", "Airborne", "Cytopath"].every(name => getSpriteSheetUrl(name)), "singular Virus archetypes resolve to supplied Demon sheets");
+        requireCheck(Object.keys(VIRUS_TIER_STYLES).join(",") === "Red,Blue,Black,Silver" && new Set(Object.keys(VIRUS_TIER_STYLES).map(getVirusTierStyle)).size === 4, "all Virus tiers have distinct color and text treatments");
         requireCheck(EchoForms.BASE.minigameType === null && EchoForms.BLADE.minigameType === "SLIDER" && EchoForms.RANGE.minigameType === "RNG" && EchoForms.FLOW.minigameType === "TIMING" && EchoForms.SPEED.minigameType === "SPAM", "Echo forms expose their intended minigame roles");
         requireCheck(CHARACTER_WEAPONS.ECHO_BLADE.minigameType === "SLIDER" && CHARACTER_WEAPONS.ACE.minigameType === "SLIDER" && CHARACTER_WEAPONS.ROSE.minigameType === "TIMING" && CHARACTER_WEAPONS.STRIKE.minigameType === "SPAM" && CHARACTER_WEAPONS.STAR_DRAGON_CLAW.minigameType === "TIMING", "Rider weapons map blade, timing, and speed kits to their intended minigames");
         requireCheck(createFirearm("PISTOL").minigameType === "RNG" && createFirearm("RIFLE").minigameType === "RNG" && createFirearm("SHOTGUN").minigameType === "RNG", "BlazE firearm actions use RNG aim checks");
@@ -126,6 +134,44 @@ export async function runCombatSmokeTest() {
         infiniteWeapon.mag = 0;
         requireCheck(reloadFirearm(infiniteWeapon).success && infiniteWeapon.mag === infiniteWeapon.magSize, "infinite reserve refills to magazine capacity");
 
+        const ammoInventory = {
+            scrap: 100,
+            ammo: { RIFLE: 0, SHOTGUN: 0 },
+            magazines: { RIFLE: 1, SHOTGUN: 0 },
+            items: [],
+            ingredients: {},
+            save() {}
+        };
+        const craftedArsenal = createBlazeArsenal(0, 0, ammoInventory);
+        const rifleRecipe = CraftingSystem.executeCrafting("RIFLE_AMMO", ammoInventory, craftedArsenal, { level: 1 }, { level: 1 });
+        requireCheck(rifleRecipe.success && craftedArsenal.RIFLE.reserve === rifleRecipe.yielded && ammoInventory.ammo.RIFLE === craftedArsenal.RIFLE.reserve, "campfire rifle ammo increments the same inventory and firearm reserve");
+        const shotgunRecipe = CraftingSystem.executeCrafting("SHOTGUN_SHELL", ammoInventory, craftedArsenal, { level: 1 }, { level: 1 });
+        requireCheck(shotgunRecipe.success && craftedArsenal.SHOTGUN.reserve === shotgunRecipe.yielded && ammoInventory.ammo.SHOTGUN === craftedArsenal.SHOTGUN.reserve, "campfire shotgun shells increment the same inventory and firearm reserve");
+        const ammoDirector = new GameDirector();
+        ammoDirector.initializeParty(["BLAZE"]);
+        const ammoHero = ammoDirector.party[0];
+        const ammoFoe = new Virus("Reserve Test Virus", FoeArchetypes.VIRION, FoeTiers.RED, 1);
+        ammoDirector.startCombat({ width: 8, height: 8, encounter: [ammoFoe] }, createOpenGrid(8, 8));
+        const activeAmmoFoe = ammoDirector.activeEnemies[0];
+        ammoHero.x = 1; ammoHero.y = 1; ammoHero.position = { x: 1, y: 1 };
+        activeAmmoFoe.x = 2; activeAmmoFoe.y = 1; activeAmmoFoe.position = { x: 2, y: 1 };
+        const sharedRifle = buildLoadout(craftedArsenal).BLAZE.weapons.find(weapon => weapon.key === "RIFLE");
+        requireCheck(ammoDirector.gameState === "COMBAT" && sharedRifle === craftedArsenal.RIFLE, "combat loadout equips the campfire arsenal instance");
+        const ammoFire = executeFirearmAction(ammoHero, sharedRifle, {
+            mode: "fire", target: activeAmmoFoe, rounds: 1, grid: ammoDirector.grid, enemies: [activeAmmoFoe],
+            minigameResult: { multiplier: 1, text: "Crafted ammo hit" }
+        });
+        requireCheck(ammoFire.success && sharedRifle.mag === 0 && sharedRifle.reserve === rifleRecipe.yielded, "combat firing consumes the equipped magazine without losing reserve");
+        const ammoReload = executeFirearmAction(ammoHero, sharedRifle, { mode: "reload" });
+        requireCheck(ammoReload.success && sharedRifle.mag === rifleRecipe.yielded && sharedRifle.reserve === 0 && ammoInventory.ammo.RIFLE === 0, "combat reload consumes rounds crafted at campfire from the synced reserve");
+        ammoDirector.clearLifecycleTimers();
+
+        const campfireBeats = StoryBeats.filter(beat => beat.on === "campfire");
+        const campfireStory = new StoryDirector({ scenes: Object.fromEntries(campfireBeats.map(beat => [beat.scene, []])), characters: Characters, beats: campfireBeats });
+        campfireStory.flags.seen_safehouse_campfire = true;
+        const partialParty = [{ name: "Ethan", codename: "Ace" }, { name: "Alice", codename: "Star" }];
+        requireCheck(campfireStory.nextBeat("campfire", { party: partialParty })?.scene === "campfire_ethan_alice", "a missing Rebecca/Alice or Kira/JJ conversation does not block an eligible later campfire beat");
+
         const formDirector = new GameDirector();
         formDirector.initializeParty(["ECHO"]);
         const echo = formDirector.party[0];
@@ -159,7 +205,7 @@ export async function runCombatSmokeTest() {
         rescueDirector.clearLifecycleTimers();
         requireCheck(storyEvents.includes("rescue"), "rescue is reported to the StoryDirector hook");
 
-        return { passed: true, checks: 38, storyEvents };
+        return { passed: true, checks: 46, storyEvents };
     } finally {
         Math.random = originalRandom;
         director.clearLifecycleTimers();
