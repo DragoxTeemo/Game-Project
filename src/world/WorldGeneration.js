@@ -2,16 +2,14 @@ import { createNoise2D } from '../../node_modules/simplex-noise/dist/esm/simplex
 import { createGameplaySession } from "./Gameplay.js";
 import { mountCombatHUD } from "../combat/CombatHUD.js";
 import { drawUnitSprite, preloadSpriteSheets } from "../UI/SpriteSheets.js";
+import { getReachableTiles, isPassable, tileCost, unitMovePoints } from "../combat/Pathfinding.js";
 
 const noise2D = createNoise2D();
 
 const canvas = document.getElementById('mapCanvas');
 const ctx = canvas.getContext('2d');
 const statusText = document.getElementById('statusText');
-const macroBtn = document.getElementById('macroBtn');
-const microBtn = document.getElementById('microBtn');
 
-let noiseSeedOffset = Math.random() * 1000;
 let lastMicroRender = null;
 
 function carveGuaranteedPathways(grid, width, height) {
@@ -135,15 +133,38 @@ export function generateMicroMap(width, height, seedOffset = null) {
         }
     }
 
-    return carveGuaranteedPathways(injectColumns(grid, safeW, safeH), safeW, safeH);
+    const finalGrid = carveGuaranteedPathways(injectColumns(grid, safeW, safeH), safeW, safeH);
+    const centerX = Math.floor(safeW / 2);
+    const centerY = Math.floor(safeH / 2);
+    const partyRow = Math.min(safeH - 1, centerY + 2);
+    for (let x = Math.max(0, centerX - 2); x <= Math.min(safeW - 1, centerX + 3); x++) {
+        finalGrid[x][partyRow] = { type: "floor", isIndestructible: false, isCover: false };
+    }
+    finalGrid[centerX][centerY] = { type: "safehouse", isIndestructible: false, isCover: false, safehouse: true };
+    const spawnerCandidates = [];
+    for (let x = 1; x < safeW - 1; x++) {
+        for (let y = 1; y < safeH - 1; y++) {
+            if (Math.abs(x - centerX) + Math.abs(y - centerY) < 4) continue;
+            if (y === partyRow) continue;
+            if (finalGrid[x][y]?.type === "floor") spawnerCandidates.push({ x, y });
+        }
+    }
+    for (let i = spawnerCandidates.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [spawnerCandidates[i], spawnerCandidates[j]] = [spawnerCandidates[j], spawnerCandidates[i]];
+    }
+    for (const { x, y } of spawnerCandidates.slice(0, Math.min(3, Math.floor((safeW * safeH) / 80)))) {
+        finalGrid[x][y] = { type: "spawner", isIndestructible: false, isCover: false, spawner: true };
+    }
+    return finalGrid;
 }
 
-export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = canvas, targetCtx = ctx) {
+export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = canvas, targetCtx = ctx, options = {}) {
     if (!targetCanvas || !targetCtx || !Array.isArray(grid) || grid.length === 0 || !Array.isArray(grid[0]) || grid[0].length === 0) {
         return;
     }
 
-    lastMicroRender = { grid, playerPosition, targetCanvas, targetCtx };
+    lastMicroRender = { grid, playerPosition, targetCanvas, targetCtx, options };
     const tileWidth = targetCanvas.width / grid.length;
     const tileHeight = targetCanvas.height / grid[0].length;
     const colors = {
@@ -151,7 +172,9 @@ export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = c
         mud: "#8b5a2b",
         scrap: "#ff4500",
         column: "#65788e",
-        natural_wall: "#333333"
+        natural_wall: "#333333",
+        spawner: "#a21caf",
+        safehouse: "#16a34a"
     };
 
     targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
@@ -164,7 +187,22 @@ export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = c
             targetCtx.fillRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
             targetCtx.strokeStyle = "#222";
             targetCtx.strokeRect(x * tileWidth, y * tileHeight, tileWidth, tileHeight);
+            if (tile.spawner) {
+                targetCtx.fillStyle = "#f0abfc";
+                targetCtx.fillRect(x * tileWidth + tileWidth * 0.35, y * tileHeight + tileHeight * 0.35, tileWidth * 0.3, tileHeight * 0.3);
+            }
+            if (tile.safehouse) {
+                targetCtx.fillStyle = "#bbf7d0";
+                targetCtx.fillRect(x * tileWidth + tileWidth * 0.25, y * tileHeight + tileHeight * 0.25, tileWidth * 0.5, tileHeight * 0.5);
+            }
         }
+    }
+
+    for (const tile of options.reachableTiles ?? []) {
+        targetCtx.fillStyle = "rgba(56, 189, 248, 0.42)";
+        targetCtx.fillRect(tile.x * tileWidth + 1, tile.y * tileHeight + 1, tileWidth - 2, tileHeight - 2);
+        targetCtx.strokeStyle = "#bae6fd";
+        targetCtx.strokeRect(tile.x * tileWidth + 2, tile.y * tileHeight + 2, tileWidth - 4, tileHeight - 4);
     }
 
     const players = Array.isArray(playerPosition)
@@ -175,7 +213,12 @@ export function drawMicroMapVisual(grid, playerPosition = null, targetCanvas = c
         players.forEach(player => {
             const position = player.position || player;
             if (!position || typeof position.x !== "number" || typeof position.y !== "number" || !player.unit) return;
-            drawUnitSprite(targetCtx, player.unit, position.x - 60, position.y - 240);
+            const scale = Math.min(tileWidth / 120, tileHeight / 240);
+            const spriteWidth = 120 * scale;
+            const spriteHeight = 240 * scale;
+            const drawX = position.x * tileWidth + (tileWidth - spriteWidth) / 2;
+            const drawY = position.y * tileHeight + tileHeight - spriteHeight;
+            drawUnitSprite(targetCtx, player.unit, drawX, drawY, { scale });
         });
     }
 }
@@ -185,7 +228,8 @@ preloadSpriteSheets().then(() => {
         lastMicroRender.grid,
         lastMicroRender.playerPosition,
         lastMicroRender.targetCanvas,
-        lastMicroRender.targetCtx
+        lastMicroRender.targetCtx,
+        lastMicroRender.options
     );
 });
 
@@ -358,46 +402,35 @@ export function connectMicroMapToGameplay(
     controller.grid = grid;
     controller.canMove = ({ x, y }) => {
         if (controller.director?.gameState !== "MAP_EXPLORATION") return false;
-        const minX = Math.floor((x - collisionRadius) / tileWidth);
-        const maxX = Math.floor((x + collisionRadius) / tileWidth);
-        const minY = Math.floor((y - collisionRadius) / tileHeight);
-        const maxY = Math.floor((y + collisionRadius) / tileHeight);
-
-        for (let tileX = minX; tileX <= maxX; tileX++) {
-            for (let tileY = minY; tileY <= maxY; tileY++) {
-                const tile = grid[tileX]?.[tileY];
-                if (!tile || tile.isIndestructible || ["scrap", "column", "natural_wall"].includes(tile.type)) {
-                    return false;
-                }
-            }
-        }
-        return true;
+        const occupiedByParty = controller.director.party.some(member => member !== controller.player && member.x === x && member.y === y);
+        return Number.isInteger(x) && Number.isInteger(y) && !occupiedByParty && isPassable(grid, x, y);
     };
+    controller.tileMode = true;
+    controller.bounds = { width: grid.length - 1, height: grid[0].length - 1 };
+    controller.getMoveCost = tile => tileCost(tile, controller.player);
 
-    const previousOnMove = controller.onMove;
-    controller.onMove = (position, player) => {
-        const party = controller.director?.party;
-        const positions = party?.length
-            ? party.map(member => ({ unit: member, position: member.position, isActive: member === player }))
-            : position;
-        drawMicroMapVisual(grid, positions, targetCanvas, targetCtx);
-        previousOnMove?.(position, player);
-    };
-    const previousOnInteract = controller.onInteract;
-    controller.onInteract = (player, position) => {
-        previousOnInteract?.(player, position);
+    const startEncounter = (player = controller.player, cause = "manual") => {
         const director = controller.director;
         if (!director || director.gameState !== "MAP_EXPLORATION") return;
+        if (cause === "spawner") {
+            const tile = grid[controller.position.x]?.[controller.position.y];
+            if (tile?.spawner) {
+                tile.spawner = false;
+                tile.spentSpawner = true;
+                tile.type = "floor";
+            }
+        }
         const explorationPositions = director.party.map(member => member.position ? { ...member.position } : null);
-        director.startCombat({ width: grid.length, height: grid[0].length, grid }, grid);
+        const seed = Math.floor(Math.random() * 100000);
+        director.startCombat({ width: grid.length, height: grid[0].length, grid, seed, enemyCount: 1 + Math.floor(Math.random() * 3) }, grid);
         mountCombatHUD(director, {
-            actor: controller.player,
+            actor: player,
             returnFocus: targetCanvas,
             onReturn: () => {
                 director.party.forEach((member, index) => {
                     if (explorationPositions[index]) member.position = explorationPositions[index];
                 });
-                controller.position = { ...(controller.player?.position ?? position) };
+                controller.position = { ...(controller.player?.position ?? controller.position) };
                 drawMicroMapVisual(grid, director.party.map(member => ({
                     unit: member,
                     position: member.position,
@@ -406,9 +439,55 @@ export function connectMicroMapToGameplay(
                 if (statusText) statusText.textContent = "Combat ended. Explore the area with WASD; press E to enter another encounter.";
             }
         });
-        if (statusText) statusText.textContent = "Encounter started. Choose a combat action below.";
+        if (statusText) statusText.textContent = `${cause === "spawner" ? "Virus spawner triggered" : "Random encounter triggered"}. Choose a combat action.`;
     };
-    drawMicroMapVisual(grid, controller.position, targetCanvas, targetCtx);
+    controller.startEncounter = startEncounter;
+    controller.onInteract = () => {
+        const tile = grid[controller.position.x]?.[controller.position.y];
+        startEncounter(controller.player, tile?.spawner ? "spawner" : "manual");
+    };
+    controller.enterSafehouse = () => {
+        const director = controller.director;
+        if (!director) return;
+        director.clearLifecycleTimers?.();
+        director.transitionToken++;
+        director.activeEnemies = [];
+        director.turnQueue = [];
+        director.pendingActor = null;
+        director.awaitingHeroInput = false;
+        director.combatEnded = false;
+        director.gameState = "MAP_EXPLORATION";
+        const home = grid.flatMap((col, x) => col.map((tile, y) => tile?.safehouse ? { x, y } : null)).find(Boolean) ?? { x: Math.floor(grid.length / 2), y: Math.floor(grid[0].length / 2) };
+        director.party.forEach((member, index) => {
+            member.x = home.x - 2 + index;
+            member.y = home.y;
+            member.position = { x: member.x, y: member.y };
+        });
+        controller.position = { ...controller.player.position };
+        controller.movesRemaining = unitMovePoints(controller.player);
+        controller.attach();
+        controller.onMove(controller.position, controller.player);
+        if (statusText) statusText.textContent = "Safehouse reached. Rest, craft, cook, or press Numpad 3 to return here.";
+        director.refreshCombatHUD?.();
+        director.storyDirector?.trigger?.("campfire", { level: director.currentGroupLevel, party: director.party })?.catch?.(error => console.error("Safehouse story failed:", error));
+    };
+    controller.onMove = (position, player) => {
+        const positions = controller.director.party.map(member => ({ unit: member, position: member.position, isActive: member === player }));
+        const reachableTiles = getReachableTiles(grid, position, controller.movesRemaining, controller.director.party, player);
+        drawMicroMapVisual(grid, positions, targetCanvas, targetCtx, { reachableTiles, activeUnit: player });
+        const tile = grid[position.x]?.[position.y];
+        if (tile?.spawner) startEncounter(player, "spawner");
+        else if (tile?.safehouse) {
+            if (statusText) statusText.textContent = "Safehouse tile reached. Use the supplies panel, or Numpad 3 to jump back here.";
+        } else {
+            const turnIndex = Math.max(0, controller.director.party.indexOf(player));
+            if (statusText) statusText.textContent = `Turn ${turnIndex + 1}/${controller.director.party.length}: ${player.codename} at ${position.x},${position.y} | Moves ${controller.movesRemaining}/${unitMovePoints(player)} | WASD move, Space/End turn, E encounter`;
+        }
+    };
+    drawMicroMapVisual(grid, controller.director.party.map(member => ({ unit: member, position: member.position, isActive: member === controller.player })), targetCanvas, targetCtx, {
+        reachableTiles: getReachableTiles(grid, controller.position, controller.movesRemaining, controller.director.party, controller.player),
+        activeUnit: controller.player
+    });
     return controller;
 }
 
@@ -424,27 +503,15 @@ export function createMicroMapGameplaySession(
         targetCtx = ctx
     } = {}
 ) {
-    const startPosition = controllerOptions.startPosition || {
-        x: (grid.length * tileWidth) / 2,
-        y: (grid[0].length * tileHeight) / 2
-    };
-    const session = createGameplaySession(riderKeys, { ...controllerOptions, startPosition });
-    const formationOffsets = [
-        { x: 0, y: 0 },
-        { x: -1, y: 0 },
-        { x: 1, y: 0 },
-        { x: -2, y: 0 },
-        { x: 2, y: 0 },
-        { x: 0, y: -1 }
-    ];
+    const startPosition = controllerOptions.startPosition || { x: Math.floor(grid.length / 2) - 2, y: Math.floor(grid[0].length / 2) + 2 };
+    const session = createGameplaySession(riderKeys, { ...controllerOptions, startPosition, tileMode: true });
     session.director.party.forEach((member, index) => {
-        const offset = formationOffsets[index] || { x: 0, y: 0 };
-        member.position = {
-            x: startPosition.x + offset.x * tileWidth,
-            y: startPosition.y + offset.y * tileHeight
-        };
+        member.x = startPosition.x + index;
+        member.y = startPosition.y;
+        member.position = { x: member.x, y: member.y };
     });
     session.controller.position = { ...session.controller.player.position };
+    session.controller.movesRemaining = unitMovePoints(session.controller.player);
     connectMicroMapToGameplay(session.controller, grid, {
         tileWidth,
         tileHeight,
@@ -452,16 +519,6 @@ export function createMicroMapGameplaySession(
         targetCanvas,
         targetCtx
     });
-    drawMicroMapVisual(
-        grid,
-        session.director.party.map((member, index) => ({
-            unit: member,
-            position: member.position,
-            isActive: index === 0
-        })),
-        targetCanvas,
-        targetCtx
-    );
     return session;
 }
 
@@ -581,57 +638,3 @@ function isMapFullyAccessible(startNode, allNodes) {
     }
     return visited.size === allNodes.size;
 }
-
-// UI Event binding
-let activeGameplaySession = null;
-let activeCharacterSwitchHandler = null;
-
-macroBtn.addEventListener('click', () => {
-    statusText.textContent = "Generating Macro Map...";
-    const macroData = generateValidatedMacroMap(Math.floor(Math.random() * 10) + 1);
-    drawMacroMapVisual(macroData);
-    statusText.textContent = `Macro Map Generated (Valid: ${macroData.success})`;
-});
-
-microBtn.addEventListener('click', () => {
-    statusText.textContent = "Generating Micro Map...";
-    const microGrid = generateMicroMap(15, 15, noiseSeedOffset);
-    if (activeCharacterSwitchHandler) {
-        window.removeEventListener("keydown", activeCharacterSwitchHandler);
-        activeCharacterSwitchHandler = null;
-    }
-    activeGameplaySession?.controller.detach();
-    activeGameplaySession = createMicroMapGameplaySession(
-        ["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"],
-        microGrid
-    );
-    const { controller, director } = activeGameplaySession;
-    controller.attach();
-    activeCharacterSwitchHandler = event => {
-        const characterIndex = Number(event.key) - 1;
-        const character = director.party[characterIndex];
-        if (!character) {
-            return;
-        }
-
-        controller.movementInput.clear();
-        controller.player = character;
-        controller.position = { ...character.position };
-        drawMicroMapVisual(microGrid, director.party.map(member => ({
-            unit: member,
-            position: member.position,
-            isActive: member === character
-        })));
-        statusText.textContent = `${character.codename} active - 1-6 select | WASD move | E interact`;
-    };
-    window.addEventListener("keydown", activeCharacterSwitchHandler);
-    statusText.textContent = "Six riders ready - 1-6 select | WASD move | E interact";
-});
-
-// Initial micro render on script load
-const initialMicro = generateMicroMap(15, 15, noiseSeedOffset);
-drawMicroMapVisual(initialMicro);
-
-// Initial macro render
-const initialMacroData = generateValidatedMacroMap(1);
-drawMacroMapVisual(initialMacroData);

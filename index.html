@@ -49,8 +49,9 @@
     <canvas id="mapCanvas" width="450" height="450" tabindex="0" aria-label="Procedural world or area map. Use WASD or arrow keys to move and E to interact."></canvas>
     <p id="statusText" aria-live="polite">Generating...</p>
     <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; margin:1rem 0;">
-        <button id="macroBtn">Generate World Map (Macro)</button>
-        <button id="microBtn">Generate Area Map (Micro)</button>
+        <button id="macroBtn" type="button" aria-pressed="false">Macro View</button>
+        <button id="microBtn" type="button" aria-pressed="true">Explore Micro</button>
+        <button id="endTurnBtn" type="button" hidden>End Turn (Space)</button>
     </div>
     <section id="safehousePanel" aria-labelledby="safehouseTitle">
         <h2 id="safehouseTitle">Campfire and supplies</h2>

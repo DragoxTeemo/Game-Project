@@ -321,6 +321,7 @@ export class GameDirector {
             party: this.party,
             room: completedRoom
         })?.catch?.(error => console.error("Story transition failed:", error));
+        this.refreshCombatHUD?.();
     }
 
     checkPartyDefeatState() {
@@ -356,6 +357,7 @@ export class GameDirector {
             });
             this.gameState = "MAP_EXPLORATION";
             this.combatEnded = false;
+            this.refreshCombatHUD?.();
         };
         this.rescueTimerId = setTimeout(finishRescue, rescueStory?.then ? 120000 : 3000);
         if (rescueStory?.then) {

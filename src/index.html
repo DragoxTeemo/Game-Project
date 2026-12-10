@@ -38,8 +38,9 @@
     <p id="statusText" aria-live="polite">Generating...</p>
 
     <div style="margin-bottom: 15px; margin-top: 15px;">
-        <button id="macroBtn">Generate World Map (Macro)</button>
-        <button id="microBtn">Generate Area Map (Micro)</button>
+        <button id="macroBtn" type="button" aria-pressed="false">Macro View</button>
+        <button id="microBtn" type="button" aria-pressed="true">Explore Micro</button>
+        <button id="endTurnBtn" type="button" hidden>End Turn (Space)</button>
     </div>
 
     <p><a href="/src/combat/debug.html" style="color: #9cc8ff;">Open Combat Debug Slice</a></p>

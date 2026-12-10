@@ -114,6 +114,7 @@ export function mountCombatHUD(director, { actor = null, onReturn = null, return
         disposed = true;
         buttons.forEach(button => button.removeEventListener("click", onClick));
         firearmSelect.removeEventListener("change", onFirearmChange);
+        if (director.refreshCombatHUD === refresh) director.refreshCombatHUD = null;
         panel.remove();
         if (focusReturn?.isConnected && typeof focusReturn.focus === "function") focusReturn.focus();
     };
@@ -216,6 +217,7 @@ export function mountCombatHUD(director, { actor = null, onReturn = null, return
     };
     firearmSelect.addEventListener("change", onFirearmChange);
     preloadSpriteSheets().then(renderSprites);
+    director.refreshCombatHUD = refresh;
     refresh("Room entered.");
     buttons.find(button => !button.disabled)?.focus();
     return {

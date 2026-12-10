@@ -6,12 +6,7 @@ import { CraftingSystem } from "./systems/craftingsystem.js";
 import { hasSavedGame } from "./systems/SaveState.js";
 import { blazeArsenal } from "./combat/Loadout.js";
 import { createGameplaySession, getActiveGameplaySession } from "./world/Gameplay.js";
-import {
-    generateValidatedMacroMap,
-    drawMacroMapVisual,
-    generateMicroMap,
-    drawMicroMapVisual
-} from "./world/WorldGeneration.js";
+import { generateValidatedMacroMap, drawMacroMapVisual, generateMicroMap, createMicroMapGameplaySession } from "./world/WorldGeneration.js";
 
 let currentLevel = 1;
 const gameplay = createGameplaySession(["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"]);
@@ -22,14 +17,15 @@ const getGameplayDirector = () => (getActiveGameplaySession() ?? gameplay).direc
 
 function getElements() {
     if (typeof document === "undefined") {
-        return { canvas: null, ctx: null, statusText: null, macroBtn: null, microBtn: null };
+        return { canvas: null, ctx: null, statusText: null, macroBtn: null, microBtn: null, endTurnBtn: null };
     }
     const canvas = document.getElementById("mapCanvas");
     const ctx = canvas && typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
     const statusText = document.getElementById("statusText");
     const macroBtn = document.getElementById("macroBtn");
     const microBtn = document.getElementById("microBtn");
-    return { canvas, ctx, statusText, macroBtn, microBtn };
+    const endTurnBtn = document.getElementById("endTurnBtn");
+    return { canvas, ctx, statusText, macroBtn, microBtn, endTurnBtn };
 }
 
 function resolveNextLevel(requestedLevel) {
@@ -44,6 +40,7 @@ export function showMacro(levelOrNext) {
     const { canvas, ctx, statusText } = getElements();
     const targetLevel = resolveNextLevel(levelOrNext);
     currentLevel = targetLevel;
+    getActiveGameplaySession()?.controller.detach();
 
     const macro = generateValidatedMacroMap(targetLevel);
     if (canvas && ctx) {
@@ -61,8 +58,12 @@ export function showMacro(levelOrNext) {
     if (statusText) {
         const roomCount = macro?.allNodes?.size ?? 0;
         const isValid = Boolean(macro?.success);
-        statusText.textContent = `Macro map (Level ${targetLevel} | Rooms: ${roomCount} | Valid: ${isValid})`;
+        statusText.textContent = `Macro map (Level ${targetLevel} | Rooms: ${roomCount} | Valid: ${isValid}). Select Explore Micro to move.`;
     }
+    const endTurnBtn = document.getElementById("endTurnBtn");
+    if (endTurnBtn) endTurnBtn.hidden = true;
+    document.getElementById("macroBtn")?.setAttribute("aria-pressed", "true");
+    document.getElementById("microBtn")?.setAttribute("aria-pressed", "false");
 
     return macro;
 }
@@ -71,15 +72,16 @@ export function showMicro(width = 15, height = 15) {
     const { canvas, ctx, statusText } = getElements();
     const safeW = Math.max(4, Math.floor(Number(width) || 15));
     const safeH = Math.max(4, Math.floor(Number(height) || 15));
+    const oldSession = getActiveGameplaySession();
+    oldSession?.controller.detach();
     const grid = generateMicroMap(safeW, safeH);
-
-    if (canvas && ctx) {
-        drawMicroMapVisual(grid, canvas, ctx);
-    }
-
-    if (statusText) {
-        statusText.textContent = `Micro map (${safeW}x${safeH})`;
-    }
+    const session = createMicroMapGameplaySession(["ECHO", "ACE", "BLAZE", "ROSE", "STRIKE", "STAR"], grid, { targetCanvas: canvas, targetCtx: ctx });
+    session.controller.attach();
+    if (statusText) statusText.textContent = `Micro map (${safeW}x${safeH}). WASD move on your turn; Space/End Turn cycles Riders; E triggers a random encounter. Spawners are magenta, safehouse is green.`;
+    const endTurnBtn = document.getElementById("endTurnBtn");
+    if (endTurnBtn) endTurnBtn.hidden = false;
+    document.getElementById("macroBtn")?.setAttribute("aria-pressed", "false");
+    document.getElementById("microBtn")?.setAttribute("aria-pressed", "true");
 
     return grid;
 }
@@ -89,7 +91,7 @@ export function initApp() {
         DialogueSystem.init();
     }
 
-    const { macroBtn, microBtn } = getElements();
+    const { macroBtn, microBtn, endTurnBtn } = getElements();
     const inventoryStatus = document.getElementById("inventoryStatus");
     let inventoryMessage = "Starter supplies ready.";
     let lastInventoryAnnouncement = "";
@@ -142,7 +144,7 @@ export function initApp() {
 
     if (macroBtn) {
         macroBtn.addEventListener("click", () => {
-            showMacro();
+            showMacro(currentLevel);
         });
     }
 
@@ -152,7 +154,38 @@ export function initApp() {
         });
     }
 
+    endTurnBtn?.addEventListener("click", () => getActiveGameplaySession()?.controller.endTurn());
+
+    window.addEventListener("keydown", event => {
+        if (event.target?.closest?.("input, textarea, select, [contenteditable='true']")) return;
+        if (event.repeat) return;
+        const code = event.code;
+        const digit = code.startsWith("Numpad") ? code.slice(-1) : (code.startsWith("Digit") ? code.slice(-1) : "");
+        if (!["1", "2", "3"].includes(digit)) return;
+        event.preventDefault();
+        const controller = getActiveGameplaySession()?.controller;
+        const director = getGameplayDirector();
+        if (!controller || !director) return;
+        if (digit === "1") {
+            if (director.gameState === "MAP_EXPLORATION") controller.startEncounter?.(controller.player, "debug");
+            if (director.gameState === "COMBAT") director.resolveCombatVictory();
+        } else if (digit === "2") {
+            if (director.gameState === "MAP_EXPLORATION") controller.startEncounter?.(controller.player, "debug");
+            if (director.gameState === "COMBAT") {
+                director.party.forEach(member => { member.hp = 0; member.isDefeated = true; });
+                director.triggerRescueCutscene();
+                director.refreshCombatHUD?.();
+            }
+        } else {
+            controller.enterSafehouse?.();
+            const { endTurnBtn } = getElements();
+            if (endTurnBtn) endTurnBtn.hidden = false;
+        }
+    });
+
+    // Generate both map views immediately, then leave the playable micro map visible.
     showMacro(1);
+    showMicro(15, 15);
 }
 
 initApp();
